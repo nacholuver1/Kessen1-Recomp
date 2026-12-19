@@ -6,6 +6,7 @@
 //   vu1wait = waiting for the VU1 worker at sync points; iop = the inline IOP interpreter; dma = DMA sends.
 // One "[perf:frame]" line per 5 s, printed by the perf reporter thread.
 #include "frame_stats.h"
+#include "ee_sampler.h"
 #include "probes.h"
 
 #include "ps2_runtime.h"
@@ -187,6 +188,10 @@ namespace kessen2
                     o << " t" << t.id << " st=" << int(t.status) << " wait=" << int(t.waitReason) << ":" << t.waitId << std::hex
                       << " pc=0x" << t.pc << " ra=0x" << t.ra << std::dec << " prio=" << t.currentPriority << ";";
                 std::fprintf(stderr, "%s\n", o.str().c_str());
+                static const bool stacks = std::getenv("K1_STALL_STACK") != nullptr;
+                if (stacks)
+                    std::fprintf(stderr, "[stall:stack] frame=%llu at_ms=%d %s\n", static_cast<unsigned long long>(frame),
+                                 int(ms), gameThreadStack().c_str());
             }
         }
     }

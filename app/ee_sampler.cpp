@@ -310,6 +310,44 @@ namespace kessen2
         }
     }
 
+    // The game thread's host stack right now, as "module+offset(name) < ..." (K1_STALL_STACK: freeze recorder).
+    std::string gameThreadStack()
+    {
+        static HANDLE thread = nullptr;
+        static bool symbols = false;
+        if (!thread)
+            thread = findGameThread();
+        if (!thread)
+            return "game thread not found";
+        HANDLE process = GetCurrentProcess();
+        if (!symbols)
+        {
+            SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+            symbols = SymInitialize(process, nullptr, TRUE) != FALSE;
+        }
+        uint64_t frames[kMaxFrames];
+        uint32_t depth = 0;
+        if (SuspendThread(thread) == static_cast<DWORD>(-1))
+            return "suspend failed";
+        CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        if (GetThreadContext(thread, &ctx))
+            depth = walk(ctx, frames);
+        ResumeThread(thread); // names are looked up only after this: nothing is locked while it is suspended
+        std::string out;
+        for (uint32_t d = 0; d < depth; ++d)
+        {
+            IMAGEHLP_MODULE64 mod{};
+            mod.SizeOfStruct = sizeof(mod);
+            char where[128] = "?";
+            if (SymGetModuleInfo64(process, frames[d], &mod))
+                std::snprintf(where, sizeof(where), "%s+0x%llx", mod.ModuleName,
+                              static_cast<unsigned long long>(frames[d] - mod.BaseOfImage));
+            out += std::string(d ? " < " : "") + where + "(" + symbolName(process, frames[d]) + ")";
+        }
+        return out;
+    }
+
     void startEeSampler(PS2Runtime &runtime)
     {
         const char *out = std::getenv("PS2X_EE_SAMPLE");

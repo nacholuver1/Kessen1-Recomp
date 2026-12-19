@@ -1,6 +1,8 @@
 // PS2X_EE_SAMPLE=<report path>: statistical profiler of the game's host thread (see ee_sampler.cpp).
 #pragma once
 
+#include <string>
+
 class PS2Runtime;
 
 namespace kessen2
@@ -9,4 +11,6 @@ namespace kessen2
     void startEeSampler(PS2Runtime &runtime);
     // Stops it; the report is written when the sampling time ends (or here, if it is still running).
     void stopEeSampler();
+    // The game thread's host stack as text (the freeze recorder in frame_stats.cpp).
+    std::string gameThreadStack();
 }
