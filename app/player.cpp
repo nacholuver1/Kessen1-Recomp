@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <deque>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -31,6 +32,8 @@
 void ps2SetDisplayAspect(float aspect);                          // fork, ps2_runtime.cpp
 void ps2SetDisplayCrop(float visibleHeight);                     // fork, ps2_runtime.cpp
 void ps2SetHostReadsMouse(bool reads);                           // fork, ps2_runtime.cpp
+uint64_t spu2AudioUnderruns();                                    // fork, ps2_audio_stream.cpp
+uint64_t spu2AudioPushedFrames();
 uint64_t ps2MpegPictureCount();                                  // fork, Kernel/Stubs/MPEG.cpp
 extern void (*g_ps2xPadActDirect)(int port, const uint8_t *act); // fork, Kernel/Stubs/Pad.cpp
 
@@ -420,6 +423,26 @@ namespace kessen2
             ps2SetDisplayCrop(crop);
         }
         hdMoviesDraw(movie);
+        // Test switch K1_AUDIO_LOG: when the sound runs dry, say when and how fast the game ran just before.
+        static const bool audioLog = std::getenv("K1_AUDIO_LOG") != nullptr;
+        if (audioLog)
+        {
+            struct Sample { double time; uint64_t vsync, frames; };
+            static std::deque<Sample> history;
+            static uint64_t lastDry = 0;
+            const double now = GetTime();
+            history.push_back({now, vsync, spu2AudioPushedFrames()});
+            while (history.size() > 1 && now - history[1].time >= 0.5)
+                history.pop_front();
+            const Sample &old = history.front();
+            if (const uint64_t dry = spu2AudioUnderruns(); dry != lastDry)
+            {
+                std::cerr << "[audio] dry +" << dry - lastDry << " at " << now << " s, vsync " << vsync << ", last "
+                          << now - old.time << " s: " << vsync - old.vsync << " vblanks, " << spu2AudioPushedFrames() - old.frames
+                          << " sound frames made, movie " << movie << std::endl;
+                lastDry = dry;
+            }
+        }
         updateMouse();
         setGsButtonIcons(buttonIconStyle()); // each frame: a pad can be plugged in or swapped at any time
         setGsMenuFont(activeSettings().menuFont == "sharp");

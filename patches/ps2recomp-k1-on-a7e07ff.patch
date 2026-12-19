@@ -2028,3 +2028,21 @@ index d73a955..c1697db 100644
          if (presentNewOnly && (GetKeyPressed() != 0 || IsWindowResized() || mouseEvent()))
              forcePresent = true; // a key EndDrawing's own poll took
  
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+index 58374e6..a2f0a92 100644
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -116,11 +116,11 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+ namespace
+ {
+     constexpr unsigned int kSpu2SampleRate = 48000u;
+-    // 250 ms of headroom, 40 ms to (re)start, playback rate held around 100 ms of queue, and never more
++    // 250 ms of headroom, 100 ms to (re)start, playback rate held around 100 ms of queue, and never more
+     // than 200 ms behind the game. A 5% rate swing covers the few percent the IOP's emulated 48 kHz
+     // drifts from the device (fast at the title, slow when the EE misses vblanks) without cutting audio.
+     constexpr size_t kRingFrames = kSpu2SampleRate / 4u;
+-    constexpr size_t kPrebufferFrames = kSpu2SampleRate / 25u;
++    constexpr size_t kPrebufferFrames = kSpu2SampleRate / 10u; // = the target: a 40 ms reserve ran dry at a short stall as the intro started
+     constexpr size_t kTargetLatencyFrames = kSpu2SampleRate / 10u;
+     constexpr size_t kMaxLatencyFrames = kSpu2SampleRate / 5u;
+ 

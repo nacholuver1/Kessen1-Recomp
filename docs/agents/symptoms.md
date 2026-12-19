@@ -24,3 +24,4 @@ Source: `docs/stage-a-plan.md` (entry codes in the status column) and `patches/`
 | Very dark screen during a special move | Unknown, may be the game's own effect | Compare with PCSX2 | Unverified (B7dl, B7fg) |
 | Short sound gap about 15 s into the opening in test runs | The scripted Start press cuts the movie | Run without the press | Explained (B7al) |
 | Intro video jumps wider than 4:3 and back | `app/player.cpp` movie hold (stall or gap between clips) | `[kessen1] picture box` lines in the log; `K1_TEST_STALL=600:800` | Fixed 2026-12-19: hold 90 guest VBlanks (B7ft-B7fv); user eye test pending |
+| Sound hiccup as the intro starts | host ring `ps2_audio_stream.cpp` (40 ms start reserve, brief guest stall) | `K1_AUDIO_LOG=1`: `[audio] dry` times | Fixed 2026-12-19: start reserve 100 ms (B7fw-B7fz); user ear test pending |
