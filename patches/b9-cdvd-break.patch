@@ -1,0 +1,14 @@
+--- work/b7s/iop_cdvd.cpp.orig	2026-12-15 22:10:31.098186700 -0500
++++ external/PS2Recomp/ps2xIOP/src/emulator/imports/iop_cdvd.cpp	2026-12-15 22:10:31.151197700 -0500
+@@ -309,6 +309,11 @@
+                 cpu.gpr[2] = kCdvdStatusPause;
+                 return true;
+ 
++            case 39: // sceCdBreak: abort the running command; host reads complete instantly, so there is nothing to abort.
++                // CDVDMAN 2.10 returns 1 (read from its code; the Koei sound drivers poll it up to 5.0 s for non-zero).
++                cpu.gpr[2] = 1u;
++                return true;
++
+             case 37: // sceCdCallback
+             {
+                 const uint32_t previous = callback.address;

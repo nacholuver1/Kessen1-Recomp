@@ -1,0 +1,2030 @@
+diff --git a/ps2xIOP/include/ps2x/iop/iop_observer.h b/ps2xIOP/include/ps2x/iop/iop_observer.h
+new file mode 100644
+index 0000000..7498025
+--- /dev/null
++++ b/ps2xIOP/include/ps2x/iop/iop_observer.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include <cstdint>
++
++// Kessen I port, stage B0 (2026-12-15): an optional observer of every IOP import call, for the off-by-default
++// instrumentation in the app (app/k1_instrument.cpp). Nothing changes while no observer is installed
++// (one pointer test per import). Runs on the thread that runs the IOP; the event is valid during the call only.
++namespace ps2x::iop
++{
++    struct IopImportEvent
++    {
++        const char *library = ""; // import library name, e.g. "cdvdman"
++        uint32_t ordinal = 0;
++        uint32_t version = 0;
++        uint32_t ra = 0;               // caller (return address) of the import stub
++        uint32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0; // argument registers on entry
++        uint32_t v0 = 0;               // v0 after the call (0 for a missing import)
++        uint64_t iopCycles = 0;        // IOP cycle counter at the call
++        int disposition = 0;           // 0 handled by the host, 1 jumped to a loaded module's export, 2 MISSING (v0 forced 0)
++    };
++
++    using IopImportObserver = void (*)(const IopImportEvent &);
++    void iopSetImportObserver(IopImportObserver observer);
++}
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 85d22f7..32b72ec 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -439,7 +439,7 @@ namespace ps2x::iop::detail
+             m_interruptMask = value;
+             return;
+         case 0x1F801078u:
+-            m_interruptControl = value & 1u;
++            setInterruptControl(value);
+             return;
+         default:
+             break;
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
+index 6c44158..e22e715 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.h
++++ b/ps2xIOP/src/emulator/core/iop_memory.h
+@@ -134,7 +134,15 @@ namespace ps2x::iop::detail
+         [[nodiscard]] uint32_t interruptControl() const noexcept { return m_interruptControl; }
+         void setInterruptStatus(uint32_t value) noexcept { m_interruptStatus = value; }
+         void setInterruptMask(uint32_t value) noexcept { m_interruptMask = value; }
+-        void setInterruptControl(uint32_t value) noexcept { m_interruptControl = value & 1u; }
++        void setInterruptControl(uint32_t value) noexcept
++        {
++            if (m_interruptControl != 0u && (value & 1u) == 0u)
++                ++m_interruptOffSerial;
++            m_interruptControl = value & 1u;
++        }
++        // Counts on -> off transitions of interruptControl, so a consumer can tell one continuous
++        // interrupts-off stretch from two (timrman's hold limit).
++        [[nodiscard]] uint64_t interruptOffSerial() const noexcept { return m_interruptOffSerial; }
+ 
+         [[nodiscard]] std::optional<DmaStart> takeDmaStart() noexcept;
+         [[nodiscard]] bool hasDmaStart() const noexcept { return !m_dmaStarts.empty(); }
+@@ -217,6 +225,7 @@ namespace ps2x::iop::detail
+         uint32_t m_interruptStatus = 0;
+         uint32_t m_interruptMask = 0;
+         uint32_t m_interruptControl = 1;
++        uint64_t m_interruptOffSerial = 0;
+         uint64_t m_ramWriteEpoch = 0;
+         mutable uint64_t m_nonRamAccessEpoch = 0;
+         std::vector<WriteRecord> *m_writeJournal = nullptr;
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index d10b98f..a114fc1 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -4,6 +4,9 @@
+ #include <cstring>
+ #include <cstdlib>
+ #include <iostream>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
+ 
+ namespace
+ {
+@@ -19,6 +22,26 @@ namespace
+         static uint32_t lines = 0u;
+         return on && lines++ < 4000u;
+     }
++
++    // Diagnostic: PS2X_SPU2_LOG=1 prints one [spu2stat] line per ~5 s (counters per core, deltas).
++    bool spu2StatOn()
++    {
++        static const bool on = []()
++        {
++            const char *v = std::getenv("PS2X_SPU2_LOG");
++            return v && v[0] == '1';
++        }();
++        return on;
++    }
++    struct Spu2Stat
++    {
++        std::atomic<uint64_t> kon[2]{}, konDry[2]{}, konDryEff[2]{}, konNoDry[2]{}, konStart0[2]{}, koff[2]{};
++        std::atomic<uint64_t> konWords[2]{}, dmaBytes[2]{}, dmaCount[2]{};
++        std::atomic<int32_t> peak[2]{};
++    };
++    Spu2Stat g_spu2Stat;
++    inline uint32_t popc32(uint32_t v) { uint32_t c = 0; for (; v; v &= v - 1u) ++c; return c; }
++    inline void bump(std::atomic<uint64_t> &a, uint64_t n = 1u) { a.fetch_add(n, std::memory_order_relaxed); }
+ }
+ 
+ namespace ps2x::iop::detail
+@@ -370,11 +393,23 @@ namespace ps2x::iop::detail
+ 
+     void IopSpu2::keyOn(Core &core, uint32_t mask)
+     {
++        const uint32_t statCore = (&core == &m_cores[1]) ? 1u : 0u;
++        const uint32_t statL = core.regs[kRegVmixL / 2u] | (static_cast<uint32_t>(core.regs[kRegVmixL / 2u + 1u]) << 16u);
++        const uint32_t statR = core.regs[kRegVmixR / 2u] | (static_cast<uint32_t>(core.regs[kRegVmixR / 2u + 1u]) << 16u);
++        const uint32_t statEL = core.regs[kRegVmixL / 2u + 2u] | (static_cast<uint32_t>(core.regs[kRegVmixL / 2u + 3u]) << 16u);
++        const uint32_t statER = core.regs[kRegVmixR / 2u + 2u] | (static_cast<uint32_t>(core.regs[kRegVmixR / 2u + 3u]) << 16u);
+         for (uint32_t i = 0; i < kVoicesPerCore; ++i)
+         {
+             if ((mask & (1u << i)) == 0u)
+                 continue;
+             Voice &voice = core.voices[i];
++            bump(g_spu2Stat.kon[statCore]);
++            if (((statL | statR) & (1u << i)) != 0u)
++                bump(g_spu2Stat.konDry[statCore]);
++            else if (((statEL | statER) & (1u << i)) != 0u)
++                bump(g_spu2Stat.konNoDry[statCore]); // wet-only (dry bit clear, effect bit set)
++            if (voice.startAddress == 0u)
++                bump(g_spu2Stat.konStart0[statCore]);
+             voice.phase = Phase::Attack;
+             voice.envelope = 0;
+             voice.envelopeCounter = 0u;
+@@ -394,6 +429,8 @@ namespace ps2x::iop::detail
+ 
+     void IopSpu2::keyOff(Core &core, uint32_t mask)
+     {
++        if (mask != 0u)
++            bump(g_spu2Stat.koff[(&core == &m_cores[1]) ? 1u : 0u], static_cast<uint64_t>(popc32(mask)));
+         for (uint32_t i = 0; i < kVoicesPerCore; ++i)
+         {
+             if ((mask & (1u << i)) != 0u && core.voices[i].phase != Phase::Off)
+@@ -554,6 +591,11 @@ namespace ps2x::iop::detail
+     {
+         Core &core = m_cores[coreIndex & 1u];
+         madr &= 0x1FFFFFu;
++        if (toSpu)
++        {
++            bump(g_spu2Stat.dmaBytes[coreIndex & 1u], bytes);
++            bump(g_spu2Stat.dmaCount[coreIndex & 1u]);
++        }
+         if (toSpu && (core.admas & (1u << coreIndex)) != 0u)
+         {
+             core.adma = {true, madr, bytes};
+@@ -628,6 +670,7 @@ namespace ps2x::iop::detail
+     void IopSpu2::generate(uint32_t frames, std::vector<int16_t> &out)
+     {
+         out.reserve(out.size() + frames * 2u);
++        int32_t statPeak[2] = {0, 0};
+         for (uint32_t frame = 0; frame < frames; ++frame)
+         {
+             if (m_admaFrame == 0u)
+@@ -700,11 +743,45 @@ namespace ps2x::iop::detail
+                 external[1] = masteredR;
+                 result[0] = masteredL;
+                 result[1] = masteredR;
++                statPeak[coreIndex] = std::max({statPeak[coreIndex], masteredL < 0 ? -masteredL : masteredL, masteredR < 0 ? -masteredR : masteredR});
+             }
+ 
+             out.push_back(static_cast<int16_t>(result[0]));
+             out.push_back(static_cast<int16_t>(result[1]));
+             m_admaFrame = (m_admaFrame + 1u) % kAdmaBlockFrames;
+         }
++        if (spu2StatOn())
++        {
++            for (uint32_t c = 0; c < 2u; ++c)
++            {
++                int32_t cur = g_spu2Stat.peak[c].load(std::memory_order_relaxed);
++                while (statPeak[c] > cur && !g_spu2Stat.peak[c].compare_exchange_weak(cur, statPeak[c], std::memory_order_relaxed))
++                {
++                }
++            }
++            static auto last = std::chrono::steady_clock::now();
++            static uint64_t prev[2][9] = {};
++            const auto now = std::chrono::steady_clock::now();
++            if (std::chrono::duration<double>(now - last).count() >= 5.0)
++            {
++                last = now;
++                char buf[640];
++                int n = std::snprintf(buf, sizeof buf, "[spu2stat]");
++                for (uint32_t c = 0; c < 2u; ++c)
++                {
++                    const uint64_t cur[9] = {g_spu2Stat.kon[c].load(std::memory_order_relaxed), g_spu2Stat.konDry[c].load(std::memory_order_relaxed),
++                                             g_spu2Stat.konNoDry[c].load(std::memory_order_relaxed), g_spu2Stat.konStart0[c].load(std::memory_order_relaxed),
++                                             g_spu2Stat.koff[c].load(std::memory_order_relaxed), g_spu2Stat.dmaBytes[c].load(std::memory_order_relaxed),
++                                             g_spu2Stat.dmaCount[c].load(std::memory_order_relaxed), 0u, 0u};
++                    n += std::snprintf(buf + n, sizeof buf - n, " core%u(kon=+%llu dry=+%llu wetonly=+%llu start0=+%llu koff=+%llu dma_bytes=+%llu dma_n=+%llu peak=%d)", c,
++                                       (unsigned long long)(cur[0] - prev[c][0]), (unsigned long long)(cur[1] - prev[c][1]),
++                                       (unsigned long long)(cur[2] - prev[c][2]), (unsigned long long)(cur[3] - prev[c][3]),
++                                       (unsigned long long)(cur[4] - prev[c][4]), (unsigned long long)(cur[5] - prev[c][5]),
++                                       (unsigned long long)(cur[6] - prev[c][6]), g_spu2Stat.peak[c].exchange(0, std::memory_order_relaxed));
++                    std::memcpy(prev[c], cur, sizeof cur);
++                }
++                std::fprintf(stderr, "%s\n", buf);
++            }
++        }
+     }
+ }
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+index 5aa47ee..44810d3 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -309,6 +309,11 @@ namespace ps2x::iop::detail
+                 cpu.gpr[2] = kCdvdStatusPause;
+                 return true;
+ 
++            case 39: // sceCdBreak: abort the running command; host reads complete instantly, so there is nothing to abort.
++                // CDVDMAN 2.10 returns 1 (read from its code; the Koei sound drivers poll it up to 5.0 s for non-zero).
++                cpu.gpr[2] = 1u;
++                return true;
++
+             case 37: // sceCdCallback
+             {
+                 const uint32_t previous = callback.address;
+diff --git a/ps2xIOP/src/emulator/imports/iop_intrman.cpp b/ps2xIOP/src/emulator/imports/iop_intrman.cpp
+index ee7ec6f..414cbfa 100644
+--- a/ps2xIOP/src/emulator/imports/iop_intrman.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_intrman.cpp
+@@ -133,10 +133,33 @@ namespace ps2x::iop::detail
+         }
+     }
+ 
+-    bool IopIntrman::dispatchInterrupt(int irq, IopGuestExecutor &executor) const
++    bool IopIntrman::cpuInterruptsEnabled() const noexcept
++    {
++        return m_memory.interruptControl() != 0u;
++    }
++
++    uint64_t IopIntrman::cpuInterruptsOffSerial() const noexcept
+     {
++        return m_memory.interruptOffSerial();
++    }
++
++    // Hardware timer lines (timers 0-5: IRQ 4, 5, 6, 14, 15, 16) follow I_MASK, so a guest's direct
++    // I_MASK write masks/unmasks them too (EnableIntr/DisableIntr keep I_MASK in step). Every other line
++    // (DMA, SPU2, SIO2, CD...) keeps the EnableIntr map exactly as before the timer rework: their
++    // sources do not latch a held request, so an I_MASK clear there would discard interrupts
++    // (work/review/timerirq3-codex.md).
++    bool IopIntrman::lineEnabled(int irq) const noexcept
++    {
++        const bool timerLine = irq == 4 || irq == 5 || irq == 6 || irq == 14 || irq == 15 || irq == 16;
++        if (timerLine)
++            return (m_memory.interruptMask() & (1u << irq)) != 0u;
+         const auto enabled = m_enabled.find(irq);
+-        if (enabled == m_enabled.end() || !enabled->second)
++        return enabled != m_enabled.end() && enabled->second;
++    }
++
++    bool IopIntrman::dispatchInterrupt(int irq, IopGuestExecutor &executor) const
++    {
++        if (!lineEnabled(irq))
+         {
+             countIrq(g_irqDroppedDisabled, irq);
+             return false;
+diff --git a/ps2xIOP/src/emulator/imports/iop_intrman.h b/ps2xIOP/src/emulator/imports/iop_intrman.h
+index 48fdb14..3ea33b8 100644
+--- a/ps2xIOP/src/emulator/imports/iop_intrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_intrman.h
+@@ -17,6 +17,12 @@ namespace ps2x::iop::detail
+         void reset();
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, IopGuestExecutor &executor);
+         [[nodiscard]] bool dispatchInterrupt(int irq, IopGuestExecutor &executor) const;
++        // For sources that latch a request until it can be taken (timrman): CPU-level interrupts on
++        // (CpuSuspendIntr/CpuDisableIntr clear it) and the line's EnableIntr state.
++        [[nodiscard]] bool cpuInterruptsEnabled() const noexcept;
++        [[nodiscard]] bool lineEnabled(int irq) const noexcept;
++        // Changes whenever CPU interrupts go from on to off (one continuous off stretch keeps one value).
++        [[nodiscard]] uint64_t cpuInterruptsOffSerial() const noexcept;
+ 
+     private:
+         struct Handler
+diff --git a/ps2xIOP/src/emulator/imports/iop_timer_counter.h b/ps2xIOP/src/emulator/imports/iop_timer_counter.h
+new file mode 100644
+index 0000000..c2c6621
+--- /dev/null
++++ b/ps2xIOP/src/emulator/imports/iop_timer_counter.h
+@@ -0,0 +1,405 @@
++#pragma once
++
++#include <cstdint>
++
++namespace ps2x::iop::detail
++{
++    // When a latched timer IRQ may go to its handler (round 3, work/review/timerirq2-codex.md):
++    // - line masked (DisableIntr or I_MASK bit clear): hold, however long, whatever the CPU state;
++    // - line enabled, CPU interrupts on: deliver;
++    // - line enabled, CPU interrupts off (CpuSuspendIntr/CpuDisableIntr): hold. In compat mode (not
++    //   strict) deliver anyway, flagged forced, once CPU interrupts have been off continuously for
++    //   holdLimit cycles. "Continuous" is the stretch since the last on->off transition (offSerial
++    //   changes on each), measured from the first observation, never from the request's age.
++    class IopIrqGate
++    {
++    public:
++        enum class Decision
++        {
++            Hold,
++            Deliver,
++            DeliverForced,
++        };
++
++        // Called on every scheduler pass (also with nothing pending) so the off stretch is tracked.
++        void observeCpu(bool cpuOn, uint64_t offSerial, uint64_t now) noexcept
++        {
++            if (cpuOn)
++            {
++                m_offSince = UINT64_MAX;
++                return;
++            }
++            if (m_offSince == UINT64_MAX || offSerial != m_offSerial)
++            {
++                m_offSerial = offSerial;
++                m_offSince = now;
++            }
++        }
++
++        [[nodiscard]] Decision decide(bool lineEnabled, bool cpuOn, uint64_t offSerial, uint64_t now,
++                                      uint64_t holdLimit, bool strict) noexcept
++        {
++            observeCpu(cpuOn, offSerial, now);
++            if (!lineEnabled)
++                return Decision::Hold;
++            if (cpuOn)
++                return Decision::Deliver;
++            if (strict || now - m_offSince < holdLimit)
++                return Decision::Hold;
++            return Decision::DeliverForced;
++        }
++
++    private:
++        uint64_t m_offSerial = 0u;
++        uint64_t m_offSince = UINT64_MAX;
++    };
++
++    // One IOP root counter as the hardware runs it (Kessen I, 2026-12-17, after review
++    // work/review/timerirq-codex.md). Used by IopTimrman for timers whose interrupt goes to the IRQ line
++    // (no SetTimerHandler/SetOverflowHandler callback). Header-only and free of emulator types so an
++    // offline test can drive it (tools/test_timer_counter.cpp).
++    //
++    // - The counter, its target/overflow flags (mode bits 11/12) and the counter reset run whatever the
++    //   IRQ bits say; the flags are computed on demand, so a timer nobody waits on costs no events.
++    // - Time is counted in source ticks from a fixed epoch (set when a stopped counter starts); writes
++    //   only move the base tick index, so neither late service nor writes lose the source clock's
++    //   (fractional) phase. All events since the last service are taken at once and missed IRQs coalesce
++    //   into one pending request (round 3, work/review/timerirq2-codex.md).
++    // - An IRQ assertion latches `pending`; the caller delivers it when the CPU and the line allow and
++    //   then clears it. While a request is pending no further deadline is offered (it cannot add
++    //   anything but flags, which are computed on read), so a masked timer costs no scheduler wakeups.
++    // - Mode bits: 3 reset on target, 4 IRQ on target, 5 IRQ on overflow, 6 repeat (else one-shot until
++    //   the next mode write), 7 toggle (bit 10 flips per IRQ condition, IRQ when it goes to 0; else
++    //   pulse, bit 10 stays 1). Bit 10 reads 1 (= no request) after a mode write.
++    // - Counter period with reset on target is `compare` ticks (0..compare-1, as PCSX2), compare 0
++    //   behaves as a plain wrap. Clock-source bits of the mode are not decoded: the clock comes from
++    //   AllocHardTimer/SetupHardTimer (see work/review/timerirq2-result.md).
++    class IopTimerCounter
++    {
++    public:
++        static constexpr uint32_t kResetOnTarget = 0x08u;
++        static constexpr uint32_t kIrqOnTarget = 0x10u;
++        static constexpr uint32_t kIrqOnOverflow = 0x20u;
++        static constexpr uint32_t kRepeat = 0x40u;
++        static constexpr uint32_t kToggle = 0x80u;
++        static constexpr uint32_t kIntRequest = 0x400u; // 1 = no request
++        static constexpr uint32_t kTargetReached = 0x800u;
++        static constexpr uint32_t kOverflowReached = 0x1000u;
++        static constexpr uint32_t kHardwareBits = kIntRequest | kTargetReached | kOverflowReached;
++
++        // Counter width (16 or 32) and clock: ticks = cycles * ticksNum / cyclesDen.
++        void configure(uint32_t width, uint64_t ticksNum, uint64_t cyclesDen) noexcept
++        {
++            m_modulus = width == 16u ? (1ull << 16u) : (1ull << 32u);
++            m_num = ticksNum != 0u ? ticksNum : 1u;
++            m_den = cyclesDen != 0u ? cyclesDen : 1u;
++        }
++
++        // Mode register write (non-zero mode): counter restarts at 0, flags cleared, IRQ re-armed.
++        void writeMode(uint64_t now, uint32_t mode) noexcept
++        {
++            if (m_running)
++                rebaseTo(now, 0u); // the source clock keeps its phase across the write
++            else
++            {
++                m_epochCycle = now; // a stopped counter starts a new clock epoch
++                m_baseTick = 0u;
++                m_baseValue = 0u;
++                m_done = 0u;
++            }
++            m_mode = mode & ~kHardwareBits;
++            m_running = true;
++            m_flags = 0u;
++            m_intRequestHigh = true;
++            m_irqSpent = false;
++            m_pending = false;
++        }
++
++        void stop(uint64_t now) noexcept
++        {
++            if (!m_running)
++                return;
++            advance(now);
++            m_baseValue = static_cast<uint32_t>(valueAt(m_done));
++            m_baseTick += m_done;
++            m_done = 0u;
++            m_running = false;
++            m_pending = false;
++        }
++
++        void setCounter(uint64_t now, uint32_t value) noexcept
++        {
++            value = static_cast<uint32_t>(value & (m_modulus - 1u));
++            if (!m_running)
++            {
++                m_baseValue = value;
++                return;
++            }
++            rebaseTo(now, value);
++        }
++
++        void setCompare(uint64_t now, uint32_t compare) noexcept
++        {
++            compare = static_cast<uint32_t>(compare & (m_modulus - 1u));
++            if (m_running)
++                rebaseKeepingValue(now);
++            m_compare = compare;
++        }
++
++        [[nodiscard]] uint32_t counter(uint64_t now) const noexcept
++        {
++            return m_running ? static_cast<uint32_t>(valueAt(ticksAt(now))) : m_baseValue;
++        }
++
++        // Reading the mode register: returns config | bit 10 | flags and clears the flags.
++        [[nodiscard]] uint32_t readStatus(uint64_t now) noexcept
++        {
++            advance(now);
++            const uint32_t status = m_mode | (m_intRequestHigh ? kIntRequest : 0u) | m_flags;
++            m_flags = 0u;
++            return status;
++        }
++
++        // Takes every counter event up to `now`: flags, toggle state, IRQ assertion.
++        void advance(uint64_t now) noexcept
++        {
++            if (!m_running)
++                return;
++            const uint64_t ticks = ticksAt(now);
++            if (ticks <= m_done)
++                return;
++            uint64_t targets0 = 0u, overflows0 = 0u, targets1 = 0u, overflows1 = 0u, value0 = 0u;
++            events(m_done, targets0, overflows0, &value0);
++            events(ticks, targets1, overflows1);
++            uint64_t toTarget = UINT64_MAX, toOverflow = UINT64_MAX;
++            distances(value0, toTarget, toOverflow);
++            m_done = ticks;
++            const uint64_t targets = targets1 - targets0;
++            const uint64_t overflows = overflows1 - overflows0;
++            if (targets != 0u)
++                m_flags |= kTargetReached;
++            if (overflows != 0u)
++                m_flags |= kOverflowReached;
++            const uint64_t irqTargets = (m_mode & kIrqOnTarget) != 0u ? targets : 0u;
++            const uint64_t irqOverflows = (m_mode & kIrqOnOverflow) != 0u ? overflows : 0u;
++            const uint64_t conditions = irqTargets + irqOverflows;
++            if (conditions == 0u || m_irqSpent)
++                return;
++            // IRQ assertions in this interval: pulse = one per condition; toggle = bit 10 flips per
++            // condition and the IRQ fires on each 1 -> 0 flip; one-shot = at most one.
++            uint64_t asserts = conditions;
++            if ((m_mode & kToggle) != 0u)
++            {
++                asserts = m_intRequestHigh ? (conditions + 1u) / 2u : conditions / 2u;
++                m_intRequestHigh = m_intRequestHigh != ((conditions & 1u) != 0u);
++            }
++            if ((m_mode & kRepeat) == 0u && asserts > 1u)
++                asserts = 1u;
++            if (asserts == 0u)
++                return;
++            if ((m_mode & kRepeat) == 0u)
++            {
++                m_irqSpent = true;
++                if ((m_mode & kToggle) != 0u)
++                    m_intRequestHigh = false; // one-shot: stays requested until the next mode write
++            }
++            // Assertions while one is still pending (late service, masked line) merge into it.
++            m_coalesced += (asserts - 1u) + (m_pending ? 1u : 0u);
++            if (m_pending)
++                return;
++            ++m_assertions;
++            m_pending = true;
++            // Source of the first IRQ-eligible condition in the interval (diagnostic).
++            const bool targetEligible = (m_mode & kIrqOnTarget) != 0u;
++            const bool overflowEligible = (m_mode & kIrqOnOverflow) != 0u;
++            m_pendingFromTarget = targetEligible && (!overflowEligible || toTarget <= toOverflow);
++        }
++
++        // The next cycle at which this counter can assert its IRQ; UINT64_MAX when it cannot (stopped, no
++        // IRQ bits, one-shot spent, or a request already pending).
++        [[nodiscard]] uint64_t nextIrqCycle() const noexcept
++        {
++            if (!m_running || m_pending || m_irqSpent || (m_mode & (kIrqOnTarget | kIrqOnOverflow)) == 0u)
++                return UINT64_MAX;
++            uint64_t toTarget = UINT64_MAX;
++            uint64_t toOverflow = UINT64_MAX;
++            distances(valueAt(m_done), toTarget, toOverflow);
++            uint64_t next = UINT64_MAX;
++            if ((m_mode & kIrqOnTarget) != 0u)
++                next = toTarget;
++            if ((m_mode & kIrqOnOverflow) != 0u && toOverflow < next)
++                next = toOverflow;
++            if (next == UINT64_MAX)
++                return UINT64_MAX;
++            // Saturate: a deadline past the 64-bit horizon is "never", not a wrapped past cycle.
++            const uint64_t tick = m_baseTick + m_done;
++            if (tick > UINT64_MAX - next)
++                return UINT64_MAX;
++            return cycleOfTick(tick + next);
++        }
++
++        [[nodiscard]] bool running() const noexcept { return m_running; }
++        [[nodiscard]] bool pending() const noexcept { return m_pending; }
++        [[nodiscard]] bool pendingFromTarget() const noexcept { return m_pendingFromTarget; }
++        void clearPending() noexcept { m_pending = false; }
++        [[nodiscard]] uint32_t mode() const noexcept { return m_mode; }
++        [[nodiscard]] uint32_t compare() const noexcept { return m_compare; }
++        [[nodiscard]] uint64_t assertions() const noexcept { return m_assertions; }
++        [[nodiscard]] uint64_t coalesced() const noexcept { return m_coalesced; }
++
++    private:
++        // Source-clock ticks since the epoch: floor(elapsed * num / den) without overflowing. The epoch is
++        // fixed while the counter runs, so writes never lose the fractional phase of the source clock.
++        [[nodiscard]] uint64_t epochTicks(uint64_t now) const noexcept
++        {
++            if (now <= m_epochCycle)
++                return 0u;
++            const uint64_t e = now - m_epochCycle;
++            return (e / m_den) * m_num + ((e % m_den) * m_num) / m_den;
++        }
++
++        // Ticks since the base (the last write).
++        [[nodiscard]] uint64_t ticksAt(uint64_t now) const noexcept
++        {
++            const uint64_t ticks = epochTicks(now);
++            return ticks > m_baseTick ? ticks - m_baseTick : 0u;
++        }
++
++        // The first cycle at which epoch tick `tick` has happened: epoch + ceil(tick * den / num),
++        // saturated at UINT64_MAX.
++        [[nodiscard]] uint64_t cycleOfTick(uint64_t tick) const noexcept
++        {
++            // Saturate before every addition (round 4: whole * den + frac could wrap before the check).
++            const uint64_t room = UINT64_MAX - m_epochCycle;
++            const uint64_t whole = tick / m_num;
++            if (whole > room / m_den)
++                return UINT64_MAX;
++            const uint64_t wholeCycles = whole * m_den;
++            const uint64_t frac = ((tick % m_num) * m_den + m_num - 1u) / m_num; // <= den
++            if (frac > room - wholeCycles)
++                return UINT64_MAX;
++            return m_epochCycle + wholeCycles + frac;
++        }
++
++        // Ticks from counter value v to its next target and overflow events (UINT64_MAX: none).
++        void distances(uint64_t v, uint64_t &toTarget, uint64_t &toOverflow) const noexcept
++        {
++            const uint64_t M = m_modulus;
++            const uint64_t C = m_compare;
++            toTarget = UINT64_MAX;
++            toOverflow = UINT64_MAX;
++            if ((m_mode & kResetOnTarget) != 0u && C != 0u)
++            {
++                if (v >= C) // before the first wrap
++                {
++                    toOverflow = M - v;
++                    toTarget = M - v + C;
++                }
++                else
++                    toTarget = C - v;
++            }
++            else
++            {
++                toOverflow = M - v;
++                toTarget = (C + M - v) % M;
++                if (toTarget == 0u)
++                    toTarget = M;
++            }
++        }
++
++        // Target and overflow events in ticks (0, T] after the base, and the counter value at T.
++        void events(uint64_t T, uint64_t &targets, uint64_t &overflows, uint64_t *value = nullptr) const noexcept
++        {
++            const uint64_t M = m_modulus;
++            const uint64_t C = m_compare;
++            const uint64_t v0 = m_baseValue;
++            uint64_t val = 0u;
++            if ((m_mode & kResetOnTarget) != 0u && C != 0u)
++            {
++                overflows = 0u;
++                uint64_t from = v0;
++                uint64_t left = T;
++                if (v0 >= C)
++                {
++                    const uint64_t toWrap = M - v0;
++                    if (T < toWrap)
++                    {
++                        targets = 0u;
++                        if (value)
++                            *value = v0 + T;
++                        return;
++                    }
++                    overflows = 1u;
++                    from = 0u;
++                    left = T - toWrap;
++                }
++                const uint64_t toTarget = C - from;
++                if (left < toTarget)
++                {
++                    targets = 0u;
++                    val = from + left;
++                }
++                else
++                {
++                    targets = 1u + (left - toTarget) / C;
++                    val = (left - toTarget) % C;
++                }
++            }
++            else
++            {
++                // Quotient/remainder form: no v0 + T overflow near the 64-bit horizon.
++                const uint64_t q = T / M;
++                const uint64_t r = T % M;
++                overflows = q + (v0 + r) / M;
++                val = (v0 + r) % M;
++                // Targets = wraps of the position measured from C: w = (v0 - C) mod M.
++                const uint64_t w = (v0 + M - C) % M;
++                targets = q + (w + r) / M;
++            }
++            if (value)
++                *value = val;
++        }
++
++        [[nodiscard]] uint64_t valueAt(uint64_t T) const noexcept
++        {
++            uint64_t targets = 0u, overflows = 0u, value = 0u;
++            events(T, targets, overflows, &value);
++            return value;
++        }
++
++        // Takes the events up to `now`, then moves the base to the current tick (same epoch, so the source
++        // clock keeps its phase) with the counter at `value`.
++        void rebaseTo(uint64_t now, uint32_t value) noexcept
++        {
++            advance(now);
++            m_baseTick += m_done;
++            m_baseValue = value;
++            m_done = 0u;
++        }
++
++        // The same, keeping the current counter value (compare writes).
++        void rebaseKeepingValue(uint64_t now) noexcept
++        {
++            advance(now);
++            rebaseTo(now, static_cast<uint32_t>(valueAt(m_done)));
++        }
++
++        uint64_t m_modulus = 1ull << 16u;
++        uint64_t m_num = 1u;
++        uint64_t m_den = 1u;
++        uint32_t m_mode = 0u;
++        uint32_t m_compare = 0u;
++        uint64_t m_epochCycle = 0u; // cycle of source tick 0, fixed while running
++        uint64_t m_baseTick = 0u;   // epoch tick at which the counter held m_baseValue
++        uint32_t m_baseValue = 0u;
++        uint64_t m_done = 0u; // ticks since base already taken by advance()
++        uint32_t m_flags = 0u;
++        bool m_running = false;
++        bool m_intRequestHigh = true;
++        bool m_irqSpent = false;
++        bool m_pending = false;
++        bool m_pendingFromTarget = false;
++        uint64_t m_assertions = 0u;
++        uint64_t m_coalesced = 0u;
++    };
++}
+diff --git a/ps2xIOP/src/emulator/imports/iop_timrman.cpp b/ps2xIOP/src/emulator/imports/iop_timrman.cpp
+index 3e3cc3a..9690908 100644
+--- a/ps2xIOP/src/emulator/imports/iop_timrman.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_timrman.cpp
+@@ -1,10 +1,12 @@
+ #include "iop_timrman.h"
++#include "iop_intrman.h"
+ 
+ #include "../core/iop_cpu.h"
+ #include "../services/iop_rpc.h"
+ 
+ #include <algorithm>
+ #include <array>
++#include <cstdlib>
+ #include <limits>
+ #include <iostream>
+ #include <sstream>
+@@ -24,6 +26,9 @@ namespace ps2x::iop::detail
+         constexpr uint64_t kIopClockHz = 36'864'000ull;
+         constexpr uint64_t kPixelClockHz = 13'500'000ull;
+         constexpr uint64_t kHlineClockHz = 15'734ull;
++        // A timer IRQ held back by CpuSuspendIntr longer than this (50 ms of IOP time; real critical
++        // sections last microseconds) is delivered anyway and logged: see serviceDue.
++        constexpr uint64_t kHoldLimitCycles = kIopClockHz / 20u;
+ 
+         constexpr std::array<size_t, 6> kAllocationOrder{2u, 5u, 4u, 3u, 0u, 1u};
+         constexpr std::array<uint32_t, 6> kAddresses{
+@@ -43,6 +48,32 @@ namespace ps2x::iop::detail
+         {
+             return static_cast<uint32_t>(error);
+         }
++
++        // Kessen I, 2026-12-17 (default ON since the user confirmed battle effects and speech; PS2X_IOP_TIMER_IRQ=0 turns it off): raise a hardware timer's IRQ line
++        // when its mode asks for one (bit 4 = IRQ on target, bit 5 = IRQ on overflow) and no
++        // SetTimerHandler callback owns it. Without it, KESSOUND's 66-HLINE tick (RegisterIntrHandler on
++        // GetHardTimerIntrCode, handler tests GetTimerStatus & 0x800, iWakeupThread) never runs.
++        bool timerIrqOn() noexcept
++        {
++            static const bool on = []()
++            {
++                const char *v = std::getenv("PS2X_IOP_TIMER_IRQ");
++                return !(v && v[0] == '0');
++            }();
++            return on;
++        }
++
++        // PS2X_IOP_TIMER_IRQ_STRICT=1: never deliver a timer IRQ while CPU interrupts are off (no compat
++        // valve). Default (compat): after kHoldLimitCycles of continuous interrupts-off it goes out.
++        bool timerIrqStrict() noexcept
++        {
++            static const bool strict = []()
++            {
++                const char *v = std::getenv("PS2X_IOP_TIMER_IRQ_STRICT");
++                return v && v[0] == '1';
++            }();
++            return strict;
++        }
+     }
+ 
+     void IopTimrman::reset() noexcept
+@@ -58,6 +89,7 @@ namespace ps2x::iop::detail
+         }
+         m_holdMode = 0u;
+         m_servicing = false;
++        m_irqGate = {};
+     }
+ 
+     uint32_t IopTimrman::timerId(size_t index) noexcept
+@@ -108,8 +140,28 @@ namespace ps2x::iop::detail
+         return (elapsed * sourceHz) / (kIopClockHz * std::max<uint64_t>(timer.prescale, 1u));
+     }
+ 
++    bool IopTimrman::hwPath(const Timer &timer) noexcept
++    {
++        return timerIrqOn() && timer.compareCallback.function == 0u && timer.overflowCallback.function == 0u;
++    }
++
++    // (Re)starts the hardware model: clock from the allocation/setup source and prescale (the mode's
++    // clock-select bits are not decoded), compare synced, counter to 0, flags cleared, IRQ re-armed.
++    void IopTimrman::startHw(Timer &timer, uint64_t currentCycle, uint32_t mode) noexcept
++    {
++        const uint64_t sourceHz = timer.source == 2u
++                                      ? kPixelClockHz
++                                      : (timer.source == 4u ? kHlineClockHz : kIopClockHz);
++        if (!timer.hw.running())
++            timer.hw.configure(timer.width, sourceHz, kIopClockHz * std::max<uint64_t>(timer.prescale, 1u));
++        timer.hw.setCompare(currentCycle, timer.compare);
++        timer.hw.writeMode(currentCycle, mode);
++    }
++
+     uint32_t IopTimrman::counterValue(const Timer &timer, uint64_t currentCycle) noexcept
+     {
++        if (hwPath(timer) && timer.hw.running())
++            return timer.hw.counter(currentCycle);
+         const uint64_t value = static_cast<uint64_t>(timer.counterBase) + elapsedTicks(timer, currentCycle);
+         return timer.width == 16u ? static_cast<uint32_t>(value & 0xFFFFu) : static_cast<uint32_t>(value);
+     }
+@@ -118,8 +170,8 @@ namespace ps2x::iop::detail
+     {
+         timer.compareCycle = UINT64_MAX;
+         timer.overflowCycle = UINT64_MAX;
+-        if (!timer.running)
+-            return;
++        if (!timer.running || hwPath(timer))
++            return; // hardware-model timers take their deadlines from timer.hw
+ 
+         const uint64_t current = counterValue(timer, currentCycle);
+         timer.counterBase = static_cast<uint32_t>(current);
+@@ -149,6 +201,7 @@ namespace ps2x::iop::detail
+     {
+         timer.counterBase = counterValue(timer, currentCycle);
+         timer.counterBaseCycle = currentCycle;
++        timer.hw.stop(currentCycle);
+         timer.running = false;
+         timer.liveMode = 0u;
+         timer.compareCycle = UINT64_MAX;
+@@ -231,6 +284,15 @@ namespace ps2x::iop::detail
+             }
+             if (a1 == 0u)
+                 stop(*timer, currentCycle);
++            else if (hwPath(*timer))
++            {
++                // A mode write restarts the counter at 0; bits 10-12 are hardware status, not config.
++                timer->liveMode = a1 & ~IopTimerCounter::kHardwareBits;
++                timer->running = true;
++                timer->counterBase = 0u;
++                timer->counterBaseCycle = currentCycle;
++                startHw(*timer, currentCycle, a1);
++            }
+             else
+             {
+                 timer->liveMode = a1;
+@@ -242,6 +304,20 @@ namespace ps2x::iop::detail
+             return true;
+         }
+         case 8: // GetTimerStatus
++            if (timerIrqOn())
++            {
++                // Reading the mode register returns bit 10 (IRQ request, 1 = none) and returns and
++                // clears bits 11/12 (target/overflow reached).
++                Timer *timer = timerFromId(a0);
++                if (!timer)
++                {
++                    setV0(errorValue(kIllegalTimerId));
++                    return true;
++                }
++                setV0(hwPath(*timer) && timer->running ? timer->hw.readStatus(currentCycle) : timer->liveMode);
++                return true;
++            }
++            [[fallthrough]];
+         case 17: // GetTimerMode
+         {
+             const Timer *timer = timerFromId(a0);
+@@ -258,6 +334,8 @@ namespace ps2x::iop::detail
+             }
+             timer->counterBase = timer->width == 16u ? (a1 & 0xFFFFu) : a1;
+             timer->counterBaseCycle = currentCycle;
++            if (hwPath(*timer) && timer->hw.running())
++                timer->hw.setCounter(currentCycle, timer->counterBase);
+             schedule(*timer, currentCycle);
+             setV0(0u);
+             return true;
+@@ -277,6 +355,8 @@ namespace ps2x::iop::detail
+                 return true;
+             }
+             timer->compare = timer->width == 16u ? (a1 & 0xFFFFu) : a1;
++            if (hwPath(*timer) && timer->hw.running())
++                timer->hw.setCompare(currentCycle, timer->compare);
+             schedule(*timer, currentCycle);
+             setV0(0u);
+             return true;
+@@ -390,6 +470,8 @@ namespace ps2x::iop::detail
+             timer->counterBaseCycle = currentCycle;
+             timer->liveMode = 0x80000000u | timer->setupMode;
+             timer->running = true;
++            if (hwPath(*timer))
++                startHw(*timer, currentCycle, timer->liveMode);
+             schedule(*timer, currentCycle);
+             setV0(0u);
+             return true;
+@@ -416,8 +498,13 @@ namespace ps2x::iop::detail
+         }
+     }
+ 
+-    void IopTimrman::serviceDue(uint64_t currentCycle, IopGuestExecutor &executor)
++    // currentCycle is read live (the emulator passes its cycle counter): each timer is serviced at the
++    // time after the previous timer's guest handler ran, not at the entry cycle.
++    void IopTimrman::serviceDue(const uint64_t &currentCycle, IopGuestExecutor &executor, const IopIntrman *intrman)
+     {
++        if (intrman != nullptr) // track the CPU interrupts-off stretch on every pass
++            m_irqGate.observeCpu(intrman->cpuInterruptsEnabled(), intrman->cpuInterruptsOffSerial(), currentCycle);
++
+         if (m_servicing)
+             return;
+         m_servicing = true;
+@@ -431,9 +518,55 @@ namespace ps2x::iop::detail
+         {
+             if (!timer.running)
+                 continue;
++            const uint64_t now = currentCycle; // after any earlier timer's handler
++
++            if (hwPath(timer))
++            {
++                // Hardware path: the counter event (flags, reset, next deadline) is applied before any
++                // guest code runs, so whatever the handler writes (SetTimerCounter/Compare/Mode, Free)
++                // stands; nothing touches the timer after the dispatch.
++                timer.hw.advance(now);
++                if (!timer.hw.pending())
++                    continue;
++                if (intrman == nullptr)
++                    continue;
++                // Line masked (DisableIntr / I_MASK): held, as I_STAT latches. CPU interrupts off
++                // (CpuSuspendIntr/CpuDisableIntr): held; compat valve (default, off with
++                // PS2X_IOP_TIMER_IRQ_STRICT=1) delivers only after kHoldLimitCycles of continuous
++                // interrupts-off (a thread that slept with them off: our interrupt state is global, not
++                // per thread), so the tick cannot die. See IopIrqGate.
++                const IopIrqGate::Decision decision =
++                    m_irqGate.decide(intrman->lineEnabled(timer.irq), intrman->cpuInterruptsEnabled(),
++                                     intrman->cpuInterruptsOffSerial(), now, kHoldLimitCycles,
++                                     timerIrqStrict());
++                if (decision == IopIrqGate::Decision::Hold)
++                    continue;
++                const bool forced = decision == IopIrqGate::Decision::DeliverForced;
++                if (forced)
++                    ++m_irqForced;
++                const bool fromTarget = timer.hw.pendingFromTarget();
++                timer.hw.clearPending();
++                const uint32_t mode = timer.liveMode;
++                const uint32_t compare = timer.compare;
++                const uint32_t address = timer.address;
++                const int irq = timer.irq;
++                const bool delivered = intrman->dispatchInterrupt(irq, executor);
++                const uint64_t raised = ++m_irqRaised;
++                if (raised <= 3u || (raised & (raised - 1u)) == 0u || (forced && m_irqForced <= 16u))
++                    std::cerr << "[iop:timerirq] #" << raised << " timer 0x" << std::hex << address
++                              << " irq=" << std::dec << irq << " mode=0x" << std::hex << mode << " compare=0x"
++                              << compare << std::dec << (fromTarget ? " target" : " overflow")
++                              << (delivered ? " delivered" : " NOT delivered")
++                              << (forced ? " FORCED(intr suspended too long)" : "") << " cycle=" << now
++                              << std::endl;
++                continue;
++            }
+ 
+-            const bool compareDue = timer.compareCycle <= currentCycle;
+-            const bool overflowDue = timer.overflowCycle <= currentCycle;
++            // Callback path (unchanged semantics): due test at `now`; the re-arm below stays anchored at
++            // the same `now` (the service cycle), as before the rework, so callback periods do not
++            // stretch by the handler's run time.
++            const bool compareDue = timer.compareCycle <= now;
++            const bool overflowDue = timer.overflowCycle <= now;
+             if (!compareDue && !overflowDue)
+                 continue;
+ 
+@@ -457,16 +590,16 @@ namespace ps2x::iop::detail
+                 static uint32_t s_stops = 0u;
+                 if (s_stops++ < 16u)
+                     std::cerr << "[iop:timer] handler 0x" << std::hex << callback.function << " returned 0 at cycle "
+-                              << std::dec << currentCycle << ": timer 0x" << std::hex << timer.address << std::dec
++                              << std::dec << now << ": timer 0x" << std::hex << timer.address << std::dec
+                               << " stopped" << std::endl;
+-                stop(timer, currentCycle);
++                stop(timer, now);
+                 continue;
+             }
+             if (compareDue)
+                 timer.compare = timer.width == 16u ? (result & 0xFFFFu) : result;
+             timer.counterBase = 0u;
+-            timer.counterBaseCycle = currentCycle;
+-            schedule(timer, currentCycle);
++            timer.counterBaseCycle = now;
++            schedule(timer, now);
+         }
+ 
+     }
+@@ -483,7 +616,17 @@ namespace ps2x::iop::detail
+               << " compare=0x" << std::hex << t.compare << " handler=0x" << t.compareCallback.function << std::dec
+               << " compareCycle=" << (t.compareCycle == UINT64_MAX ? -1.0 : static_cast<double>(t.compareCycle))
+               << " overflowCycle=" << (t.overflowCycle == UINT64_MAX ? -1.0 : static_cast<double>(t.overflowCycle));
++            if (hwPath(t) && t.running)
++            {
++                const uint64_t irqAt = t.hw.nextIrqCycle();
++                o << " hw: mode=0x" << std::hex << t.hw.mode() << std::dec << " counter=" << t.hw.counter(currentCycle)
++                  << " nextIrq=" << (irqAt == UINT64_MAX ? -1.0 : static_cast<double>(irqAt))
++                  << " pending=" << (t.hw.pending() ? 1 : 0) << " asserted=" << t.hw.assertions()
++                  << " coalesced=" << t.hw.coalesced();
++            }
+         }
++        if (m_irqRaised != 0u || m_irqForced != 0u)
++            o << " | irq raised=" << m_irqRaised << " forced=" << m_irqForced;
+         return o.str();
+     }
+ 
+@@ -494,6 +637,11 @@ namespace ps2x::iop::detail
+         {
+             next = std::min(next, timer.compareCycle);
+             next = std::min(next, timer.overflowCycle);
++            if (!timer.running || !hwPath(timer))
++                continue;
++            // A pending request offers no deadline (no wake storm while masked); it is checked on every
++            // scheduler pass and goes out on the first one where the CPU and the line allow.
++            next = std::min(next, timer.hw.nextIrqCycle());
+         }
+         return next;
+     }
+diff --git a/ps2xIOP/src/emulator/imports/iop_timrman.h b/ps2xIOP/src/emulator/imports/iop_timrman.h
+index bd8470d..4432cc4 100644
+--- a/ps2xIOP/src/emulator/imports/iop_timrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_timrman.h
+@@ -5,10 +5,13 @@
+ #include <cstdint>
+ #include <string>
+ 
++#include "iop_timer_counter.h"
++
+ namespace ps2x::iop::detail
+ {
+     struct IopCpuState;
+     class IopGuestExecutor;
++    class IopIntrman;
+ 
+     class IopTimrman
+     {
+@@ -16,7 +19,14 @@ namespace ps2x::iop::detail
+         void reset() noexcept;
+ 
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, uint64_t currentCycle);
+-        void serviceDue(uint64_t currentCycle, IopGuestExecutor &executor);
++        // intrman (may be null): unless PS2X_IOP_TIMER_IRQ=0, a timer with no SetTimerHandler/
++        // SetOverflowHandler callback runs as hardware (IopTimerCounter) and a mode asking for an interrupt
++        // on target/overflow raises its IRQ line through intrman (drivers that RegisterIntrHandler on
++        // GetHardTimerIntrCode, e.g. Kessen I's KESSOUND tick). A request latches while the CPU
++        // (CpuSuspendIntr) or the line (DisableIntr) is off and is delivered once both allow.
++        // currentCycle is read live (pass the emulator's cycle counter): guest handlers advance it, and each
++        // later timer is serviced at the time after them.
++        void serviceDue(const uint64_t &currentCycle, IopGuestExecutor &executor, const IopIntrman *intrman = nullptr);
+         [[nodiscard]] uint64_t nextEventCycle(uint64_t fallback) const noexcept;
+         // Diagnostics: the allocated timers on one line.
+         [[nodiscard]] std::string describe(uint64_t currentCycle) const;
+@@ -49,6 +59,7 @@ namespace ps2x::iop::detail
+             uint64_t overflowCycle = UINT64_MAX;
+             bool configured = false;
+             bool running = false;
++            IopTimerCounter hw; // hardware model (no callbacks, timer IRQ on)
+ 
+             Callback compareCallback;
+             Callback overflowCallback;
+@@ -62,9 +73,13 @@ namespace ps2x::iop::detail
+         [[nodiscard]] static uint32_t counterValue(const Timer &timer, uint64_t currentCycle) noexcept;
+         static void schedule(Timer &timer, uint64_t currentCycle) noexcept;
+         static void stop(Timer &timer, uint64_t currentCycle) noexcept;
+-
++        [[nodiscard]] static bool hwPath(const Timer &timer) noexcept;
++        static void startHw(Timer &timer, uint64_t currentCycle, uint32_t mode) noexcept;
+         std::array<Timer, 6> m_timers{};
+         uint32_t m_holdMode = 0u;
+         bool m_servicing = false;
++        uint64_t m_irqRaised = 0u; // timer IRQs handed to intrman (diagnostic log numbering)
++        uint64_t m_irqForced = 0u; // delivered despite CpuSuspendIntr after the hold limit
++        IopIrqGate m_irqGate; // hold/deliver rule for latched timer IRQs (CPU interrupts off stretch)
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 1d99556..6d39a12 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -1,5 +1,6 @@
+ #include "iop_emulator.h"
+ #include "ps2x/iop/iop_host_spu2.h"
++#include "ps2x/iop/iop_observer.h"
+ #include "imports/iop_cdvd.h"
+ #include "imports/iop_dmacman.h"
+ #include "core/iop_cpu.h"
+@@ -24,6 +25,10 @@
+ #include <iomanip>
+ #include <chrono>
+ #include <atomic>
++#include <unordered_map>
++#include <map>
++#include <cstdio>
++#include <string>
+ #include <cstdlib>
+ #include <iostream>
+ #include <functional>
+@@ -39,6 +44,16 @@
+ // Diagnostics (Kessen II, 2026-11-29): guest calls (interrupt handlers, callbacks, RPC handlers) whose
+ // instruction budget ran out before they returned, so they were cut off mid-way. Read from another
+ // host thread by ps2xIopCallsCut().
++// Kessen I stage B0: the import observer (ps2x/iop/iop_observer.h); null = off.
++static std::atomic<ps2x::iop::IopImportObserver> g_iopImportObserver{nullptr};
++namespace ps2x::iop
++{
++    void iopSetImportObserver(IopImportObserver observer)
++    {
++        g_iopImportObserver.store(observer, std::memory_order_relaxed);
++    }
++}
++
+ static std::atomic<uint64_t> g_iopCallsCut{0};
+ static std::atomic<uint32_t> g_iopLastCutAddress{0};
+ static std::atomic<uint32_t> g_iopLastCutPc{0};
+@@ -697,7 +712,29 @@ namespace ps2x::iop::detail
+                     // A thread's poll loop proven idle: stop the slice at this import (not yet made).
+                     if (g_iopPollSkip && pollThread != nullptr && &cpu == &pollThread->cpu && pollLoopAtImport(*import, cpu))
+                         return false;
++                    // Kessen I stage B0: observer of every import (off unless the app installs one).
++                    const ps2x::iop::IopImportObserver observer = g_iopImportObserver.load(std::memory_order_relaxed);
++                    ps2x::iop::IopImportEvent observed;
++                    if (observer)
++                    {
++                        observed.library = import->library.c_str();
++                        observed.ordinal = import->ordinal;
++                        observed.version = import->version;
++                        observed.ra = cpu.gpr[31];
++                        observed.a0 = cpu.gpr[4];
++                        observed.a1 = cpu.gpr[5];
++                        observed.a2 = cpu.gpr[6];
++                        observed.a3 = cpu.gpr[7];
++                        observed.iopCycles = totalCycles;
++                    }
+                     const ImportDisposition disposition = dispatchImport(*import, cpu);
++                    if (observer)
++                    {
++                        observed.v0 = cpu.gpr[2];
++                        observed.disposition = disposition == ImportDisposition::Handled ? 0
++                                               : disposition == ImportDisposition::JumpToGuest ? 1 : 2;
++                        observer(observed);
++                    }
+                     ++totalInstructions;
+                     ++totalCycles;
+                     if (outsideWaitReady != nullptr && &cpu == outsideWaitThreadCpu && !outsideWaitWoke &&
+@@ -1011,7 +1048,11 @@ namespace ps2x::iop::detail
+                     advanceSpu2();
+                     servicePendingDmaInterrupts();
+                     servicePendingGuestCallbacks();
+-                    timrman.serviceDue(totalCycles, *this);
++                    timrman.serviceDue(totalCycles, *this, &intrman);
++                    // Interrupt handlers and callbacks above run guest code and can use up the grant:
++                    // stop here, or `target - totalCycles` below wraps and a thread gets a full slice.
++                    if (totalCycles >= target)
++                        break;
+                     IopThread *next = kernel.beginNextReady(totalCycles);
+                     if (!next)
+                     {
+@@ -1184,6 +1225,31 @@ namespace ps2x::iop::detail
+         // a more urgent thread is still iterating (CRI's PSM thread then calls through a freed vtable).
+         RpcResult handleRpc(const RpcRequest &request)
+         {
++            {
++                // Diagnostic (PS2X_RPC_COUNT=1): per (server id, function) call counts, one line per ~5 s with the deltas.
++                static const bool on = []() { const char *v = std::getenv("PS2X_RPC_COUNT"); return v && v[0] == '1'; }();
++                if (on)
++                {
++                    static std::map<std::pair<uint32_t, uint32_t>, uint64_t> counts, printed;
++                    static auto last = std::chrono::steady_clock::now();
++                    ++counts[{request.sid, request.function}];
++                    const auto now = std::chrono::steady_clock::now();
++                    if (std::chrono::duration<double>(now - last).count() >= 5.0)
++                    {
++                        last = now;
++                        std::string line = "[rpccount]";
++                        for (const auto &[k, v] : counts)
++                            if (v != printed[k])
++                            {
++                                char b[96];
++                                std::snprintf(b, sizeof b, " sid=0x%x/f=0x%x:+%llu", k.first, k.second, (unsigned long long)(v - printed[k]));
++                                line += b;
++                                printed[k] = v;
++                            }
++                        std::fprintf(stderr, "%s\n", line.c_str());
++                    }
++                }
++            }
+             const int priority = rpc.serverPriority(request.sid);
+             // The request arrives as a SIF interrupt, so a thread stopped inside CpuSuspendIntr also keeps the
+             // server out until it re-enables interrupts, whatever its priority.
+@@ -1328,7 +1394,10 @@ namespace ps2x::iop::detail
+             std::vector<uint8_t> image;
+             if (!IopModuleLoader::readWholeHostFile(host, path, image))
+             {
+-                log(LogLevel::Warning, std::string("[IOP] failed to open IRX '") + std::string(path) + "'");
++                // K1 B2: log the first 3 failures per path only (run 1 printed the same line 57,747 times).
++                static std::unordered_map<std::string, uint32_t> openFailures;
++                if (++openFailures[std::string(path)] <= 3u)
++                    log(LogLevel::Warning, std::string("[IOP] failed to open IRX '") + std::string(path) + "'");
+                 return {true, -1, -1};
+             }
+             return loadImage(std::string(path), image, arguments, argumentSize);
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+index 956f764..591ead4 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ #include <vector>
+@@ -348,6 +350,27 @@ namespace ps2x::iop::detail
+                 std::vector<uint8_t> payload(copySize);
+                 if (m_host.readGuest(request.send.address, payload.data(), payload.size()))
+                     (void)m_memory.writeRam(server.buffer, payload.data(), payload.size());
++                // Diagnostic (Kessen I, PS2X_RPC_PAYLOAD=<hex sid>, e.g. 4000009a; default off): log each call's
++                // function and first 16 payload words (KESSOUND 0x9a1c = [count, command words...]). Capped.
++                static const uint32_t s_logSid = []() -> uint32_t
++                {
++                    const char *v = std::getenv("PS2X_RPC_PAYLOAD");
++                    return v ? static_cast<uint32_t>(std::strtoul(v, nullptr, 16)) : 0u;
++                }();
++                static uint32_t s_logged = 0u;
++                if (s_logSid != 0u && request.sid == s_logSid && s_logged < 4000u)
++                {
++                    ++s_logged;
++                    char line[400];
++                    int n = std::snprintf(line, sizeof line, "[rpcpay] f=0x%x size=%u:", request.function, request.send.size);
++                    for (size_t i = 0; i + 4u <= payload.size() && i < 64u && n > 0 && n < 380; i += 4u)
++                    {
++                        const uint32_t w = static_cast<uint32_t>(payload[i]) | (static_cast<uint32_t>(payload[i + 1u]) << 8u) |
++                                           (static_cast<uint32_t>(payload[i + 2u]) << 16u) | (static_cast<uint32_t>(payload[i + 3u]) << 24u);
++                        n += std::snprintf(line + n, sizeof line - n, " %08x", w);
++                    }
++                    std::fprintf(stderr, "%s\n", line);
++                }
+             }
+         }
+ 
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index 58ae756..d7081be 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -1,3 +1,4 @@
++#include <atomic>
+ #include "ps2x/iop/iop_subsystem.h"
+ 
+ #include "iop_service.h"
+@@ -114,6 +115,11 @@ namespace ps2x::iop
+         m_impl->rebuildRoutes();
+     }
+ 
++    // K1 B2: count module loads that failed for good (no physical IRX and no HLE stand-in). Read by app/main.cpp, which
++    // stops the run clearly instead of letting the guest retry forever (run 1: 57,747 silent retries of MODHSYN).
++    static std::atomic<uint32_t> g_k1FinalLoadFailures{0u};
++    uint32_t k1ModuleLoadFailures() noexcept { return g_k1FinalLoadFailures.load(); }
++
+     ModuleLoadResult IopSubsystem::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+     {
+         const ParsedPs2Path parsed = parsePs2Path(path);
+@@ -141,6 +147,11 @@ namespace ps2x::iop
+         else
+         {
+             m_impl->recordLoadOutcome(path, false);
++            const uint32_t failures = ++g_k1FinalLoadFailures;
++            if (failures == 1u || failures == 4u)
++                m_impl->host.log(LogLevel::Error, std::string("[IOP:load-failed] module '") + std::string(path) +
++                                                      "' could not be loaded (failure #" + std::to_string(failures) +
++                                                      (failures == 4u ? "); the run will be stopped" : ")"));
+         }
+         return hle;
+     }
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 8cb75d8..946e4c5 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -267,6 +267,14 @@ elseif(WIN32)
+     set(FFMPEG_LIB_DIR "${FFMPEG_SOURCE_DIR}/bin")
+     set(FFMPEG_BIN_DIR "${FFMPEG_SOURCE_DIR}/bin")
+ 
++    # Kessen I port (stage B0): PS2X_FFMPEG_LOCAL_DIR = an already extracted copy of the same prebuilt package
++    # (include/ and bin/): nothing is downloaded and no ffmpeg_external target exists.
++    if(PS2X_FFMPEG_LOCAL_DIR)
++        set(FFMPEG_SOURCE_DIR "${PS2X_FFMPEG_LOCAL_DIR}")
++        set(FFMPEG_INCLUDE_DIR "${FFMPEG_SOURCE_DIR}/include")
++        set(FFMPEG_LIB_DIR "${FFMPEG_SOURCE_DIR}/bin")
++        set(FFMPEG_BIN_DIR "${FFMPEG_SOURCE_DIR}/bin")
++    else()
+     ExternalProject_Add(ffmpeg_external
+         URL "${FFMPEG_PREBUILT_URL}"
+         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+@@ -281,6 +289,7 @@ elseif(WIN32)
+         "${FFMPEG_LIB_DIR}/swresample.lib"
+         "${FFMPEG_LIB_DIR}/swscale.lib"
+     )
++    endif()
+ 
+     # Link against the import libraries shipped with the Windows DLLs.
+     add_library(ffmpeg_avcodec STATIC IMPORTED GLOBAL)
+@@ -288,35 +297,45 @@ elseif(WIN32)
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avcodec.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avcodec ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avcodec ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_avformat STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_avformat PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avformat.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avformat ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avformat ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_avutil STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_avutil PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avutil.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avutil ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avutil ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_swresample STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_swresample PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/swresample.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_swresample ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_swresample ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_swscale STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_swscale PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/swscale.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_swscale ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_swscale ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg INTERFACE)
+     target_link_libraries(ffmpeg INTERFACE
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 6410650..6055e8b 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -663,7 +663,7 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+ int EeScheduler::createThread(const EeThreadCreateParams &params)
+ {
+     assertExecutor();
+-    if (params.priority < 1 || params.priority >= kPriorityCount)
++    if (params.priority < 0 || params.priority >= kPriorityCount)
+     {
+         return KE_ILLEGAL_PRIORITY;
+     }
+@@ -941,7 +941,7 @@ int EeScheduler::cancelWakeup(int id)
+ int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
+ {
+     assertExecutor();
+-    if (priority < 1 || priority >= kPriorityCount)
++    if (priority < 0 || priority >= kPriorityCount)
+     {
+         return KE_ILLEGAL_PRIORITY;
+     }
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+index db179eb..9a2d94d 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+@@ -4,6 +4,7 @@
+ #include "runtime/ee_scheduler.h"
+ 
+ #include <atomic>
++#include <sstream>
+ #include <chrono>
+ #include <thread>
+ 
+@@ -313,6 +314,38 @@ namespace ps2_stubs
+         const uint32_t a0 = getRegU32(ctx, 4); // usually lbn
+         const uint32_t a1 = getRegU32(ctx, 5); // usually sector count
+         const uint32_t a2 = getRegU32(ctx, 6); // usually destination buffer
++        // K1_CD_LOG=1 (off by default): every sceCdRead request and its result, first 400 calls (K1 stage B7).
++        static const bool k1CdLog = std::getenv("K1_CD_LOG") != nullptr;
++        static std::atomic<uint32_t> k1CdLogCount{0};
++        const uint32_t k1CdIdx = k1CdLog ? k1CdLogCount.fetch_add(1) : 0xFFFFFFFFu;
++        const bool k1CdPrint = k1CdLog && k1CdIdx < 400u;
++        if (k1CdPrint)
++            std::cerr << "[k1:cdread] #" << std::dec << k1CdIdx << " a0=0x" << std::hex << a0 << " a1=0x" << a1 << " a2=0x" << a2
++                      << " ra=0x" << getRegU32(ctx, 31) << std::dec << std::endl;
++        if (k1CdPrint)
++        {
++            // Heuristic guest call chain: stack words that are code addresses right after a JAL (K1 stage B7).
++            std::ostringstream chain;
++            const uint32_t sp = getRegU32(ctx, 29) & PS2_RAM_MASK;
++            int found = 0;
++            for (uint32_t i = 0; i < 160 && found < 14; ++i)
++            {
++                const uint32_t at = sp + 4u * i;
++                if (at + 4u > PS2_RAM_SIZE)
++                    break;
++                uint32_t v = 0;
++                std::memcpy(&v, rdram + at, 4);
++                if (v < 0x200000u || v >= 0x3a0000u || (v & 3u) != 0u)
++                    continue;
++                uint32_t insn = 0;
++                std::memcpy(&insn, rdram + v - 8u, 4);
++                if ((insn >> 26) != 3u)
++                    continue;
++                chain << " 0x" << std::hex << v;
++                ++found;
++            }
++            std::cerr << "[k1:cdread]   chain:" << chain.str() << std::dec << std::endl;
++        }
+ 
+         struct CdReadArgs
+         {
+@@ -421,11 +454,16 @@ namespace ps2_stubs
+         {
+             if (!cdKeepStream())
+                 g_cdStreamingLbn = selected.lbn + selected.sectors;
++            if (k1CdPrint)
++                std::cerr << "[k1:cdread] #" << k1CdIdx << " ok lbn=0x" << std::hex << selected.lbn << " sectors=0x" << selected.sectors
++                          << " buf=0x" << selected.buf << std::dec << std::endl;
+             setReturnS32(ctx, 1); // command accepted/success
+             cdReadCompleted(ctx, runtime, selected.sectors);
+             return;
+         }
+ 
++        if (k1CdPrint)
++            std::cerr << "[k1:cdread] #" << k1CdIdx << " FAILED (returned 0)" << std::endl;
+         setReturnS32(ctx, 0);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index ed04852..02cf111 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -2,6 +2,8 @@
+ #include "GS.h"
+ #include "ps2_log.h"
+ #include <cstdlib>
++#include <atomic>
++#include <cstdio>
+ #include "runtime/gs/ps2_gs_common.h"
+ #include "runtime/gs/ps2_gs_psmct16.h"
+ #include "runtime/ee_scheduler.h"
+@@ -706,6 +708,20 @@ namespace ps2_stubs
+         q[11] = 0ULL;
+ 
+         std::memcpy(pkt + headerQwc * 16u, src, totalImageBytes);
++        if (std::getenv("K1_GS_DIAG") != nullptr && totalImageBytes <= 262144u)
++        {
++            static std::atomic<int> execN{0};
++            const int k = execN.fetch_add(1, std::memory_order_relaxed);
++            if (k < 300)
++            {
++                uint32_t h = 2166136261u;
++                for (uint32_t i = 0; i < totalImageBytes; ++i)
++                    h = (h ^ src[i]) * 16777619u;
++                std::fprintf(stderr, "[k1:exec#%d] ra=%08x src=%08x dbp=%u dbw=%u psm=%02x xy=%u,%u wh=%ux%u bytes=%u fnv=%08x first=%02x%02x%02x%02x\n", k,
++                             getRegU32(ctx, 31), srcAddr, (unsigned)dbp, (unsigned)fbw, (unsigned)img.psm, (unsigned)img.x, (unsigned)img.y,
++                             (unsigned)img.width, (unsigned)img.height, totalImageBytes, h, src[0], src[1], src[2], src[3]);
++            }
++        }
+ 
+         constexpr uint32_t GIF_CHANNEL = 0x1000A000;
+         constexpr uint32_t CHCR_STR_MODE0 = 0x101u;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+index de2889e..222bb8a 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ #include "Common.h"
+ #include "MPEG.h"
+ #include "runtime/ee_scheduler.h"
+@@ -2466,6 +2468,13 @@ namespace ps2_stubs
+ 
+                         // Refused: hand this packet, and what follows it in this call, back.
+                         ++call->callbacksRefused;
++                        {
++                            static const bool k1MpegLog = [] { const char *v = std::getenv("K1_MPEG_LOG"); return v && v[0] == '1'; }();
++                            static uint32_t r = 0u;
++                            if (k1MpegLog && (r < 8u || (r % 500u) == 0u))
++                                std::fprintf(stderr, "[k1:mpeg] stream callback refused packet #%u type=%u len=%u\n", r, pending->events[eventIndex].streamType, pending->events[eventIndex].len);
++                            ++r;
++                        }
+                         if (mpegEndLog())
+                         {
+                             static uint64_t s_refusals = 0u;
+@@ -2558,6 +2567,14 @@ namespace ps2_stubs
+                 call->traceIdx = ring ? g_mpeg_stub_state.demuxRingTraceCount++ : g_mpeg_stub_state.demuxPssTraceCount++;
+             }
+ 
++            {
++                static const bool k1MpegLog = [] { const char *v = std::getenv("K1_MPEG_LOG"); return v && v[0] == '1'; }();
++                static uint32_t n = 0u;
++                if (k1MpegLog && (n < 12u || (n % 500u) == 0u))
++                    std::fprintf(stderr, "[k1:mpeg] DemuxPss%s call #%u avail=%u backpressured=%d decoded=%zu offered=%zu\n",
++                                 ring ? "Ring" : "", n, byteCount, backpressured ? 1 : 0, decodedCount, call->offered);
++                ++n;
++            }
+             if (backpressured)
+             {
+                 if (call->traceIdx < 32u)
+@@ -2743,6 +2760,13 @@ namespace ps2_stubs
+     void sceMpegGetPicture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         g_mpegPictures.fetch_add(1u, std::memory_order_relaxed);
++        {
++            static const bool k1MpegLog = [] { const char *v = std::getenv("K1_MPEG_LOG"); return v && v[0] == '1'; }();
++            static uint32_t n = 0u;
++            if (k1MpegLog && (n < 8u || (n % 100u) == 0u))
++                std::fprintf(stderr, "[k1:mpeg] sceMpegGetPicture call #%u mpeg=0x%x dest=0x%x\n", n, getRegU32(ctx, 4), getRegU32(ctx, 5));
++            ++n;
++        }
+         getMpegPicture(rdram, ctx, runtime, true, true);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+index df3a298..df162ee 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "Common.h"
+ #include "MemoryCard.h"
+ 
+@@ -179,6 +180,23 @@ namespace ps2_stubs
+         int32_t g_mcNextFd = 1;
+         int32_t g_mcLastCmd = 0;
+         bool g_mcCommandPending = false;
++        // K1 stage B7: a non-blocking sceMcSync(1) reports "still running" (0) this many times after a command is
++        // issued, as a real card does (a GetInfo takes several ms). K1's card screen polls the same Sync twice per
++        // game step and only proceeds when the second poll sees the completion; instant completion made the first
++        // poll always take it. K1_MC_RUNNING_POLLS=0 restores the old instant model.
++        int g_mcRunningLeft = 0;
++        int mcRunningPolls()
++        {
++            static const int n = []() {
++                const char *v = std::getenv("K1_MC_RUNNING_POLLS");
++                if (!v || !*v)
++                    return 1;
++                char *end = nullptr;
++                const long parsed = std::strtol(v, &end, 10);
++                return (end && *end == '\0' && parsed >= 0 && parsed <= 100) ? static_cast<int>(parsed) : 1;
++            }();
++            return n;
++        }
+         int32_t g_mcLastResult = 0;
+         std::unordered_map<int32_t, McOpenFile> g_mcFiles;
+         std::array<McPortState, 2> g_mcPorts{};
+@@ -458,6 +476,7 @@ namespace ps2_stubs
+             g_mcLastCmd = cmd;
+             g_mcLastResult = result;
+             g_mcCommandPending = true;
++            g_mcRunningLeft = mcRunningPolls();
+         }
+ 
+         void closeMcFilesLocked()
+@@ -736,6 +755,7 @@ namespace ps2_stubs
+             g_mcLastCmd = 0;
+             g_mcLastResult = 0;
+             g_mcCommandPending = false;
++            g_mcRunningLeft = 0;
+             for (McPortState &state : g_mcPorts)
+             {
+                 state.currentDir = "/";
+@@ -1044,6 +1064,7 @@ namespace ps2_stubs
+             g_mcLastCmd = 0;
+             g_mcLastResult = 0;
+             g_mcCommandPending = false;
++            g_mcRunningLeft = 0;
+             for (McPortState &state : g_mcPorts)
+             {
+                 state.currentDir = "/";
+@@ -1342,6 +1363,13 @@ namespace ps2_stubs
+         {
+             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+             hadPending = g_mcCommandPending;
++            if (hadPending && getRegU32(ctx, 4) == 1u && g_mcRunningLeft > 0)
++            {
++                --g_mcRunningLeft;
++                RUNTIME_LOG("[MC] Sync(1) reports running (0), polls left=" << g_mcRunningLeft);
++                setReturnS32(ctx, 0); // sceMcExecRunning
++                return;
++            }
+             g_mcCommandPending = false;
+             cmd = g_mcLastCmd;
+             result = g_mcLastResult;
+@@ -1372,7 +1400,7 @@ namespace ps2_stubs
+             }
+         }
+ 
+-        // 1 = command finished in this runtime's immediate model.
++        // 1 = command finished (after the configured number of "running" polls for mode 1; immediate for mode 0).
+         setReturnS32(ctx, 1);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+index bbcc82c..c867364 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ #include "Common.h"
+ #include "Thread.h"
+ #include "runtime/ee_scheduler.h"
+@@ -231,7 +233,15 @@ namespace ps2_syscalls
+             param->initial_priority,
+             param->option,
+         };
+-        setReturnS32(ctx, scheduler(rdram, ctx, runtime).createThread(decoded));
++        const int createResult = scheduler(rdram, ctx, runtime).createThread(decoded);
++        // K1_THREAD_LOG=1 (off by default): every CreateThread call and what it returned.
++        {
++            static const bool k1ThreadLog = [] { const char *v = std::getenv("K1_THREAD_LOG"); return v && v[0] == '1'; }();
++            if (k1ThreadLog)
++                std::fprintf(stderr, "[k1:thread] CreateThread entry=0x%x stack=0x%x size=0x%x gp=0x%x prio=%d -> %d\n",
++                             decoded.entry, decoded.stack, decoded.stackSize, decoded.gp, decoded.priority, createResult);
++        }
++        setReturnS32(ctx, createResult);
+     }
+ 
+     void DeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -257,6 +267,11 @@ namespace ps2_syscalls
+         const int id = static_cast<int>(getRegU32(ctx, 4));
+         const uint32_t arg = getRegU32(ctx, 5);
+         GuestThread *target = ee.thread(id);
++        {
++            static const bool k1ThreadLog = [] { const char *v = std::getenv("K1_THREAD_LOG"); return v && v[0] == '1'; }();
++            if (k1ThreadLog)
++                std::fprintf(stderr, "[k1:thread] StartThread id=%d arg=0x%x known=%d\n", id, arg, target ? 1 : 0);
++        }
+         if (!target)
+         {
+             setReturnS32(ctx, KE_UNKNOWN_THID);
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 30e91ed..5aeb372 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -34,6 +34,70 @@
+ #include <stdexcept>
+ 
+ using namespace GSInternal;
++#include <mutex>
++#include <cstdlib>
++#include <vector>
++// ---- K1 diagnostics (K1_GS_DIAG=1; off by default) ----
++static bool k1GsDiagEnabled()
++{
++    static const bool on = std::getenv("K1_GS_DIAG") != nullptr;
++    return on;
++}
++template <typename SnapFn>
++static bool k1GsDiagSprite(const GSPrimitiveBatch &batch, SnapFn snap)
++{
++    static std::atomic<uint64_t> total{0}, textured{0};
++    static std::atomic<int> dumped{0};
++    static std::mutex m;
++    static std::vector<uint64_t> seen;
++    const auto &st = batch.state;
++    const auto &c = st.context;
++    const uint64_t n = total.fetch_add(1, std::memory_order_relaxed) + 1;
++    bool isNew = false;
++    if (st.prim.tme)
++    {
++        textured.fetch_add(1, std::memory_order_relaxed);
++        const uint64_t key = (uint64_t(c.tex0.tbp0) << 40) ^ (uint64_t(c.tex0.cbp) << 20) ^ (uint64_t(c.tex0.psm) << 12) ^
++                             (uint64_t(c.tex0.cpsm) << 6) ^ uint64_t(c.tex0.tcc) ^ (c.alpha << 3) ^ (c.test << 17) ^ (uint64_t(c.frame.fbp) << 50);
++        std::lock_guard<std::mutex> lock(m);
++        if (seen.size() < 120 && std::find(seen.begin(), seen.end(), key) == seen.end())
++        {
++            seen.push_back(key);
++            isNew = true;
++            const auto &v0 = batch.vertices[0];
++            const auto &v1 = batch.vertices[1];
++            std::fprintf(stderr,
++                "[k1:spr#%llu] new-state tex0{tbp0=%u tbw=%u psm=%02x tw=%u th=%u tcc=%u tfx=%u cbp=%u cpsm=%02x csm=%u csa=%u cld=%u} "
++                "texa{ta0=%u aem=%d ta1=%u} alpha=%016llx test=%016llx frame{fbp=%u fbw=%u psm=%02x msk=%08x} zbuf{zbp=%u zmask=%d} "
++                "scis=(%u,%u)-(%u,%u) ofs=(%d,%d) prim{abe=%d fst=%d iip=%d ctxt=%d} xy0=(%.1f,%.1f) xy1=(%.1f,%.1f) z1=%.0f "
++                "rgba1=%u,%u,%u,%u uv0=(%u,%u) uv1=(%u,%u) texWH=%ux%u\n",
++                (unsigned long long)n, (unsigned)c.tex0.tbp0, (unsigned)c.tex0.tbw, (unsigned)c.tex0.psm, (unsigned)c.tex0.tw, (unsigned)c.tex0.th,
++                (unsigned)c.tex0.tcc, (unsigned)c.tex0.tfx, (unsigned)c.tex0.cbp, (unsigned)c.tex0.cpsm, (unsigned)c.tex0.csm,
++                (unsigned)c.tex0.csa, (unsigned)c.tex0.cld, (unsigned)st.texa.ta0, (int)st.texa.aem, (unsigned)st.texa.ta1,
++                (unsigned long long)c.alpha, (unsigned long long)c.test, (unsigned)c.frame.fbp, (unsigned)c.frame.fbw, (unsigned)c.frame.psm,
++                (unsigned)c.frame.fbmsk, (unsigned)c.zbuf.zbp, (int)c.zbuf.zmask, (unsigned)c.scissor.x0, (unsigned)c.scissor.y0,
++                (unsigned)c.scissor.x1, (unsigned)c.scissor.y1, (int)(c.xyoffset.ofx >> 4), (int)(c.xyoffset.ofy >> 4),
++                (int)st.prim.abe, (int)st.prim.fst, (int)st.prim.iip, (int)st.prim.ctxt, v0.x, v0.y, v1.x, v1.y, v1.z,
++                (unsigned)v1.r, (unsigned)v1.g, (unsigned)v1.b, (unsigned)v1.a, (unsigned)(v0.u >> 4), (unsigned)(v0.v >> 4),
++                (unsigned)(v1.u >> 4), (unsigned)(v1.v >> 4), (unsigned)st.textureWidth, (unsigned)st.textureHeight);
++        }
++    }
++    if (n == 1u || (n % 100000u) == 0u)
++        std::fprintf(stderr, "[k1:spr] sprites=%llu textured=%llu\n", (unsigned long long)n, (unsigned long long)textured.load());
++    static const uint64_t dumpAt = std::getenv("K1_GS_DUMP_AT") ? std::strtoull(std::getenv("K1_GS_DUMP_AT"), nullptr, 10) : 60000ull;
++    if (n >= dumpAt && dumped.exchange(1) == 0)
++    {
++        std::vector<uint8_t> vram;
++        snap(vram);
++        const char *dir = std::getenv("K1_GS_DIAG_DIR");
++        std::string path = std::string(dir ? dir : ".") + "/vram_dump.bin";
++        std::ofstream f(path, std::ios::binary);
++        f.write(reinterpret_cast<const char *>(vram.data()), static_cast<std::streamsize>(vram.size()));
++        std::fprintf(stderr, "[k1:spr] VRAM dump %zu bytes -> %s at sprite %llu\n", vram.size(), path.c_str(), (unsigned long long)n);
++    }
++    return isNew;
++}
++
+ 
+ namespace
+ {
+@@ -1905,6 +1969,66 @@ void GSCpuBackend::ResetUnlocked()
+ 
+ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+ {
++    if (k1GsDiagEnabled() && batch.state.prim.type == GS_PRIM_SPRITE)
++    {
++        thread_local bool inSolid = false;
++        if (!inSolid)
++        {
++            const bool isNewState = k1GsDiagSprite(batch, [this](std::vector<uint8_t> &out) { SnapshotVramNow(out); });
++            if (isNewState && batch.state.prim.tme)
++            {
++                static std::atomic<int> probes{0};
++                if (probes.fetch_add(1) < 40)
++                {
++                    std::lock_guard<std::mutex> pl(m_mutex);
++                    const GSDrawState &ps = batch.state;
++                    GSMem::TexturePageCache probeCache;
++                    TextureSampler smp = MakeTextureSampler(ps, probeCache, nullptr);
++                    const int u0 = batch.vertices[0].u, u1 = batch.vertices[1].u, v0 = batch.vertices[0].v, v1 = batch.vertices[1].v;
++                    int nz = 0, tot = 0;
++                    std::string line;
++                    for (int gy = 0; gy < 6; ++gy)
++                        for (int gx = 0; gx < 10; ++gx)
++                        {
++                            const int uu = u0 + (u1 - u0) * gx / 9, vv = v0 + (v1 - v0) * gy / 5;
++                            const uint32_t t = SampleTexture(smp, 0.f, 0.f, 1.f, static_cast<uint16_t>(uu), static_cast<uint16_t>(vv));
++                            ++tot;
++                            if ((t >> 24) != 0u) ++nz;
++                            if (gy == 2 || gy == 3) { char b[16]; std::snprintf(b, sizeof b, "%08x ", t); line += b; }
++                        }
++                    std::fprintf(stderr, "[k1:probe#%d] tbp0=%u psm=%02x cbp=%u grid %d/%d texels alpha!=0; row2-3: %s\n", probes.load(), (unsigned)ps.context.tex0.tbp0,
++                                 (unsigned)ps.context.tex0.psm, (unsigned)ps.context.tex0.cbp, nz, tot, line.c_str());
++                }
++            }
++            static const bool solid = std::getenv("K1_GS_SPRITE_SOLID") != nullptr;
++            static const int variant = std::getenv("K1_GS_SPRITE_VARIANT") ? std::atoi(std::getenv("K1_GS_SPRITE_VARIANT")) : 0;
++            if (variant != 0 && !solid && batch.state.prim.tme)
++            {
++                // 1 = no blend, 2 = no alpha test (z test kept), 3 = no blend and no alpha test, 4 = force frame psm 32-bit view of blend off + texa alpha forced
++                GSPrimitiveBatch vb = batch;
++                if (variant == 1 || variant == 3) vb.state.prim.abe = false;
++                if (variant == 2 || variant == 3) vb.state.context.test = (vb.state.context.test & ~0x1ull) | 0x0ull;
++                if (variant == 4) { vb.state.context.tex0.tcc = 1; vb.state.texa.aem = false; vb.state.texa.ta0 = 128; vb.state.texa.ta1 = 128; }
++                inSolid = true;
++                SubmitNow(vb);
++                inSolid = false;
++                return;
++            }
++            if (solid)
++            {
++                GSPrimitiveBatch solidBatch = batch;
++                solidBatch.state.prim.tme = false;
++                solidBatch.state.prim.abe = false;
++                solidBatch.state.context.test = 0x30000u;
++                solidBatch.state.context.frame.fbmsk = 0u;
++                solidBatch.vertices[1].r = 255; solidBatch.vertices[1].g = 0; solidBatch.vertices[1].b = 255; solidBatch.vertices[1].a = 128;
++                inSolid = true;
++                SubmitNow(solidBatch);
++                inSolid = false;
++                return;
++            }
++        }
++    }
+     std::lock_guard<std::mutex> lock(m_mutex);
+     if (!m_vram || batch.vertexCount == 0u)
+         return;
+@@ -2682,7 +2806,7 @@ PS2_GS_ALWAYS_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe,
+         }
+     }
+ 
+-    if (writeMask.writeDepth && !ctx.zbuf.zmask)
++    if (writeMask.writeDepth && !ctx.zbuf.zmask && ((ctx.test >> 16) & 1u) != 0u)
+     {
+         if (hasDepthOffset)
+         {
+@@ -2909,7 +3033,7 @@ uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels
+                 RecordUndo(pipe, framePixel, x, y);
+             writeTarget(fpsm, framePixel, pixel);
+         }
+-        if (writeDepth && !ctx.zbuf.zmask)
++        if (writeDepth && !ctx.zbuf.zmask && ((ctx.test >> 16) & 1u) != 0u)
+         {
+             uint8_t *depthPixel = m_vram + depthOff[i];
+             if (pipe.undo)
+@@ -2941,7 +3065,9 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+     pipe.fpsm = ctx.frame.psm;
+     pipe.zbp = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
+     pipe.zpsm = ctx.zbuf.psm;
+-    pipe.ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
++    // TEST.ZTE = 0 switches the depth test off: pixels always pass and depth is not written (PCSX2 DepthRead/DepthWrite).
++    // Kessen 1's 2D passes use ZTE=0 with ZTST=0 (NEVER); honouring ZTST there discarded every menu sprite.
++    pipe.ztestMethod = ((ctx.test >> 16) & 1u) != 0u ? static_cast<uint32_t>((ctx.test >> 17) & 3u) : 1u;
+     pipe.destinationAlphaTestNeedsRead = ((ctx.test >> 14) & 0x1u) != 0u &&
+                                          (pipe.fpsm == GS_PSM_CT32 || pipe.fpsm == GS_PSM_CT16 || pipe.fpsm == GS_PSM_CT16S);
+     pipe.framebuffer16 = bitsPerPixel(pipe.fpsm) == 16;
+@@ -3806,6 +3932,25 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
+     const uint8_t dpsm = m_transfer.bitbltbuf.dpsm;
+     const uint32_t rrw = m_transfer.trxreg.rrw;
+     const uint32_t dsax = m_transfer.trxpos.dsax;
++    if (k1GsDiagEnabled() && sizeBytes <= 262144u && m_transferState.copiedPixels == 0u)
++    {
++        static std::mutex upM;
++        static std::vector<std::pair<uint64_t, int>> upSeen;
++        bool skipLog = false;
++        {
++            std::lock_guard<std::mutex> g(upM);
++            const uint64_t key = (uint64_t(dbp) << 32) ^ (uint64_t(dpsm) << 24) ^ (uint64_t(rrw) << 12) ^ m_transfer.trxreg.rrh;
++            auto it = std::find_if(upSeen.begin(), upSeen.end(), [&](const auto &e) { return e.first == key; });
++            if (it == upSeen.end()) { upSeen.emplace_back(key, 1); }
++            else if (++it->second > 3) skipLog = true;
++        }
++        static std::atomic<int> upN{0};
++        const int k = skipLog ? 1000 : upN.fetch_add(1, std::memory_order_relaxed);
++        if (k < 300 && !skipLog)
++            std::fprintf(stderr, "[k1:upload#%d] dbp=%u dbw=%u dpsm=%02x dsax=%u dsay=%u rrw=%u rrh=%u bytes=%u total_px=%u\n", k, (unsigned)dbp,
++                         (unsigned)dbw, (unsigned)dpsm, (unsigned)dsax, (unsigned)m_transfer.trxpos.dsay, (unsigned)rrw,
++                         (unsigned)m_transfer.trxreg.rrh, (unsigned)sizeBytes, (unsigned)m_transferState.totalPixels);
++    }
+     uint32_t offset = 0u;
+     // Track the column/row of copiedPixels incrementally; a divide per uploaded pixel showed up in movie playback.
+     uint32_t column = m_transferState.copiedPixels % rrw;
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 710257d..a4c0a2b 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -12,6 +12,10 @@
+ #include <iostream>
+ #include <sstream>
+ 
++// K1 diagnostics (read-only counters, always cheap): vertex kicks that draw, by primitive type. Read by app/perf_split.cpp.
++namespace { std::atomic<uint64_t> g_k1DrawKicks[8]{}; std::atomic<uint64_t> g_k1AllKicks{0}; }
++void ps2xGsDiagKicks(uint64_t out[9]) noexcept { for (int i = 0; i < 8; ++i) out[i] = g_k1DrawKicks[i].load(std::memory_order_relaxed); out[8] = g_k1AllKicks.load(std::memory_order_relaxed); }
++
+ void ps2xVu1Sync(int kind) noexcept; // ps2_memory.cpp: VU1 worker-thread wait point (no-op by default)
+ 
+ namespace
+@@ -1572,6 +1576,9 @@ void GS::vertexKick(bool drawing)
+ {
+     ++m_vtxCount;
+     ++m_vtxIndex;
++    g_k1AllKicks.fetch_add(1, std::memory_order_relaxed);
++    if (drawing)
++        g_k1DrawKicks[static_cast<uint32_t>(m_prim.type) & 7u].fetch_add(1, std::memory_order_relaxed);
+ 
+     PS2_IF_AGRESSIVE_LOGS({
+         const uint32_t debugIndex = s_debugGsVertexKickCount.fetch_add(1, std::memory_order_relaxed);
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 1c2f91a..f858627 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -2844,11 +2844,20 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
+         m_gifArbiter->drain();
+ }
+ 
++namespace { std::atomic<uint64_t> g_k1GifPkts[4]{}, g_k1GifQw[4]{}; }
++void ps2xGifDiag(uint64_t out[8]) noexcept { for (int i = 0; i < 4; ++i) { out[i] = g_k1GifPkts[i].load(std::memory_order_relaxed); out[4 + i] = g_k1GifQw[i].load(std::memory_order_relaxed); } }
++
+ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool drainImmediately, bool path2DirectHl)
+ {
+     if (!data || sizeBytes < 16)
+         return;
+ 
++    {
++        const unsigned pi = static_cast<unsigned>(pathId) & 3u;
++        g_k1GifPkts[pi].fetch_add(1, std::memory_order_relaxed);
++        g_k1GifQw[pi].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
++    }
++
+     if (pathId == GifPathId::Path3)
+     {
+         if (m_path3Masked)
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index d73a955..c1697db 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -427,6 +427,29 @@ namespace
+ 
+ // The frame texture follows the size of what is uploaded: a host GS can hand over an upscaled frame
+ // (PCSX2's hardware GS at 2x: 1280x896), which used to be cut to its top-left 640x512.
++// K2_FRAME_TIMING=1: window-thread cost of a frame (0 texture upload, 1 compare and keep, 2 draw and present,
++// which includes any pacing wait in EndDrawing), averaged over 5 s.
++static void frameTiming(int part, std::chrono::steady_clock::time_point from)
++{
++    static const bool on = std::getenv("K2_FRAME_TIMING") != nullptr;
++    if (!on)
++        return;
++    static double ms[3] = {};
++    static uint64_t n[3] = {};
++    const auto now = std::chrono::steady_clock::now();
++    static auto since = now;
++    ms[part] += std::chrono::duration<double, std::milli>(now - from).count();
++    ++n[part];
++    if (now - since < std::chrono::seconds(5))
++        return;
++    const auto avg = [&](int i) { return n[i] ? ms[i] / static_cast<double>(n[i]) : 0.0; };
++    std::fprintf(stderr, "[timing:window] upload_ms=%.2f compare_ms=%.2f draw_present_ms=%.2f frames=%llu\n", avg(0), avg(1), avg(2),
++                 static_cast<unsigned long long>(n[2]));
++    for (int i = 0; i < 3; ++i)
++        ms[i] = 0.0, n[i] = 0;
++    since = now;
++}
++
+ static void EnsureFrameTextureSize(Texture2D &tex, int width, int height)
+ {
+     if (tex.width == width && tex.height == height)
+@@ -514,7 +537,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+             const uint32_t copyWidth = hostWidth;
+             const uint32_t copyHeight = hostHeight;
+             EnsureFrameTextureSize(tex, static_cast<int>(hostWidth), static_cast<int>(hostHeight));
++            const auto uploadStart = std::chrono::steady_clock::now();
+             UpdateTexture(tex, s_scratch.data());
++            frameTiming(0, uploadStart);
+             g_presentRgba = s_scratch.data();
+             outWidth = copyWidth;
+             outHeight = copyHeight;
+@@ -1586,7 +1611,7 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+                           "Please report this with the log; the details are in it.",
+                           sourcePc, targetPc);
+             std::thread([msg = std::string(text)]()
+-                        { MessageBoxA(nullptr, msg.c_str(), "Kessen II PC: missing function", 0x30u /* MB_ICONWARNING */); })
++                        { MessageBoxA(nullptr, msg.c_str(), "Kessen I PC: missing function", 0x30u /* MB_ICONWARNING */); })
+                 .detach();
+         }
+ #endif
+@@ -1610,6 +1635,21 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+     }
+ }
+ 
++// Kessen I stage B0: observer of the runtime branch dispatcher (app/k1_instrument.cpp declares the setter where it is
++// used; no header, the runtime headers are the game code's ABI). Null = off.
++using Ps2BranchObserver = void (*)(PS2Runtime *, uint8_t *, R5900Context *, uint32_t target, uint32_t source, uint32_t kind);
++static std::atomic<Ps2BranchObserver> g_ps2BranchObserver{nullptr};
++void ps2xSetBranchObserver(Ps2BranchObserver observer)
++{
++    g_ps2BranchObserver.store(observer, std::memory_order_relaxed);
++}
++
++// K1 fix (b10): set when a safe-point yield unwinds the host stack from dispatchGuestBranch with ctx->pc = the
++// callee's entry. Outer dispatch frames of the SAME function (recursion) saw pc == their own entryPc and took the
++// unwind for a normal return, skipping a guest frame (Kessen I battle crash, g++ 2.95 dcast recursion).
++// Only the single EE executor thread runs guest code here; cleared at the top of every dispatch.
++static bool g_dispatchYieldUnwind = false;
++
+ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      R5900Context *ctx,
+                                      uint32_t targetPc,
+@@ -1618,14 +1658,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      GuestBranchKind kind,
+                                      const char *debugName)
+ {
++    g_dispatchYieldUnwind = false;
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+ 
++    // Kessen I stage B0: observer of every guest branch that reaches the runtime dispatcher (null = off).
++    if (const Ps2BranchObserver observer = g_ps2BranchObserver.load(std::memory_order_relaxed))
++        observer(this, rdram, ctx, targetPc, sourcePc, static_cast<uint32_t>(kind));
++
+     // Every inter-function transfer is also a deterministic EE safe point.
+     // Backward edges inside generated functions use eeCheckpointDue(), while
+     // this charge bounds straight-line call chains that have no local loop.
+     if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
+     {
++        g_dispatchYieldUnwind = true;
+         return false;
+     }
+ 
+@@ -1671,6 +1717,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+         return false;
+     }
+ 
++    if (g_dispatchYieldUnwind)
++    {
++        return false; // a nested dispatch yielded: keep ctx->pc (the resume point) and keep unwinding
++    }
++
+     if (ctx->pc == entryPc)
+     {
+         ctx->pc = fallthroughPc;
+@@ -2706,7 +2757,10 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+         if (const int64_t k = loopCyclesSetting(); k >= 0)
+             cycles = static_cast<uint32_t>(k);
+     }
+-    return m_eeScheduler->checkpointDue(cycles);
++    const bool due = m_eeScheduler->checkpointDue(cycles);
++    if (due)
++        g_dispatchYieldUnwind = true; // backward-edge yield (pc = loop label, possibly the function's own entry)
++    return due;
+ }
+ 
+ [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
+@@ -2993,6 +3047,7 @@ void PS2Runtime::run()
+         {
+             // A new GS frame can hold the same picture (the game draws at 30, the GS presents more often).
+             const size_t bytes = g_presentRgba ? static_cast<size_t>(presentWidth) * presentHeight * 4u : 0u;
++            const auto compareStart = std::chrono::steady_clock::now();
+             const bool same = bytes != 0u && lastPixels.size() == bytes && std::memcmp(lastPixels.data(), g_presentRgba, bytes) == 0;
+             if (same && !refreshDue)
+             {
+@@ -3006,6 +3061,7 @@ void PS2Runtime::run()
+             }
+             if (bytes != 0u && !same)
+                 lastPixels.assign(g_presentRgba, g_presentRgba + bytes);
++            frameTiming(1, compareStart);
+             const auto now = std::chrono::steady_clock::now();
+             const double gapMs = std::chrono::duration<double, std::milli>(now - lastPresent).count();
+             lastPresent = now;
+@@ -3024,6 +3080,7 @@ void PS2Runtime::run()
+             }
+         }
+ 
++        const auto drawStart = std::chrono::steady_clock::now();
+         BeginDrawing();
+         ClearBackground(BLACK);
+         const float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
+@@ -3055,6 +3112,7 @@ void PS2Runtime::run()
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
+         EndDrawing();
++        frameTiming(2, drawStart);
+         if (presentNewOnly && (GetKeyPressed() != 0 || IsWindowResized() || mouseEvent()))
+             forcePresent = true; // a key EndDrawing's own poll took
+ 

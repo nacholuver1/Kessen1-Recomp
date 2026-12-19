@@ -1,0 +1,31 @@
+--- work/b7s/gs_cpu_backend.cpp.b11	2026-12-15 21:47:15.855629800 -0500
++++ external/PS2Recomp/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp	2026-12-15 21:47:15.906072800 -0500
+@@ -2806,7 +2806,7 @@
+         }
+     }
+ 
+-    if (writeMask.writeDepth && !ctx.zbuf.zmask)
++    if (writeMask.writeDepth && !ctx.zbuf.zmask && ((ctx.test >> 16) & 1u) != 0u)
+     {
+         if (hasDepthOffset)
+         {
+@@ -3033,7 +3033,7 @@
+                 RecordUndo(pipe, framePixel, x, y);
+             writeTarget(fpsm, framePixel, pixel);
+         }
+-        if (writeDepth && !ctx.zbuf.zmask)
++        if (writeDepth && !ctx.zbuf.zmask && ((ctx.test >> 16) & 1u) != 0u)
+         {
+             uint8_t *depthPixel = m_vram + depthOff[i];
+             if (pipe.undo)
+@@ -3065,7 +3065,9 @@
+     pipe.fpsm = ctx.frame.psm;
+     pipe.zbp = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
+     pipe.zpsm = ctx.zbuf.psm;
+-    pipe.ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
++    // TEST.ZTE = 0 switches the depth test off: pixels always pass and depth is not written (PCSX2 DepthRead/DepthWrite).
++    // Kessen 1's 2D passes use ZTE=0 with ZTST=0 (NEVER); honouring ZTST there discarded every menu sprite.
++    pipe.ztestMethod = ((ctx.test >> 16) & 1u) != 0u ? static_cast<uint32_t>((ctx.test >> 17) & 3u) : 1u;
+     pipe.destinationAlphaTestNeedsRead = ((ctx.test >> 14) & 0x1u) != 0u &&
+                                          (pipe.fpsm == GS_PSM_CT32 || pipe.fpsm == GS_PSM_CT16 || pipe.fpsm == GS_PSM_CT16S);
+     pipe.framebuffer16 = bitsPerPixel(pipe.fpsm) == 16;

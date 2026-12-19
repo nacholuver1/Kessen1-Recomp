@@ -1,0 +1,40 @@
+# game data and generated code: never committed
+game/
+generated/
+out/
+*.iso
+*.bin
+*.elf
+*.irx
+*.IRX
+*.IMG
+mc0/
+mc1/
+app/k1_switch_tables.inc
+analysis/*
+!analysis/recomp_overrides.json
+!analysis/k1_extra_targets.txt
+# game screenshots
+docs/*.png
+# downloaded / copied libraries (changes to them are kept in patches/)
+external/PS2Recomp/
+external/pcsx2/
+external/ffmpeg/
+external/_deps/
+external/kzgs/deps/
+external/kzgs/build*/
+# work area: only the top-level test and build scripts
+work/**
+!work/
+!work/*.ps1
+!work/*.sh
+!work/*.py
+!work/*.bat
+!work/s44.txt
+!work/b0/
+!work/b0/*.bat
+!work/replaytool/
+work/replaytool/*
+# caches
+__pycache__/
+*.pyc

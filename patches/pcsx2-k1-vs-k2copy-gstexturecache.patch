@@ -1,0 +1,73 @@
+--- "/d/Kessen II/external/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp"	2026-12-10 20:55:10.938801400 -0500
++++ external/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp	2026-12-17 05:47:56.883703000 -0500
+@@ -7197,11 +7197,15 @@
+ // This really needs a better home...
+ extern bool FMVstarted;
+ 
+-// Kessen II PC: the game's button pictures are one 512x128 paletted sheet; kzgs redraws it 4x larger with sharp
+-// PlayStation or Xbox icons (external/kzgs/src/kz_button_icons.cpp).
++// Kessen I PC: the game's button pictures are cells of the battle HUD's 512x256 (TW 9, TH 8) paletted sheet; kzgs redraws it
++// 4x larger with sharp PlayStation or Xbox icons (external/kzgs/src/kz_button_icons.cpp). (Kessen II's sheet was 512x128.)
++// The same replacement also carries the battle HUD's redrawn words and digits (setting battle_hud = sharp): ONE sheet, one hook.
+ int KzButtonIconStyle();
++int KzHudMode();
+ bool KzIsButtonSheet(u64 tex_hash);
+-void kzDrawButtonSheet(const u32* src, int src_pitch, u32* dst, int style);
++bool KzIsPanelSheet(u64 tex_hash); // the battle unit panel's words sheet (TBP 0x3840): the same hook, battle_hud sharp only
++void kzDrawButtonSheet(const u32* src, int src_pitch, u32* dst, int style, int hud, const u8* idx);
++void kzDrawPanelSheet(const u32* src, int src_pitch, u32* dst, const u8* idx);
+ 
+ // Kessen II PC: the dialog and prompt font is one 512x128 sheet too; kzgs redraws it 4x larger with smooth letters
+ // (external/kzgs/src/kz_menu_font.cpp).
+@@ -7225,13 +7229,15 @@
+ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
+ {
+ 	const int icons = KzButtonIconStyle();
+-	if (icons != 0 && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 && TEX0.TH == 7 && clut && !region.HasX() && !region.HasY() &&
++	const int hud_words = KzHudMode() != 0 ? 1 : 0; // battle_hud sharp: both off = this block never runs (strict no-op)
++	if ((icons != 0 || hud_words != 0) && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 && TEX0.TH == 8 && clut && !region.HasX() && !region.HasY() &&
+ 		!g_gs_renderer->m_mem.m_clut.GetGPUTexture()) // a palette drawn by the GPU: the game's own path
+ 	{
+ 		HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, clut, lod, region)};
+-		if (KzIsButtonSheet(key.TEX0Hash))
++		const bool panel_sheet = hud_words && KzIsPanelSheet(key.TEX0Hash); // button icons never touch this sheet
++		if (panel_sheet || KzIsButtonSheet(key.TEX0Hash))
+ 		{
+-			key.TEXA.U64 = static_cast<u64>(icons); // unused for paletted textures: keeps the styles apart
++			key.TEXA.U64 = static_cast<u64>(panel_sheet ? 0 : icons) | (static_cast<u64>(hud_words) << 4); // unused for paletted textures: keeps the variants apart
+ 			if (auto it = m_hash_cache.find(key); it != m_hash_cache.end())
+ 			{
+ 				paltex = false;
+@@ -7239,7 +7245,7 @@
+ 				return &it->second;
+ 			}
+ 
+-			constexpr int w = 512, h = 128, scale = 4;
++			constexpr int w = 512, h = 256, scale = 4;
+ 			constexpr u32 pitch = w * sizeof(u32);
+ 			const GSOffset off(g_gs_renderer->m_mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM));
+ 			GSLocalMemory::m_psm[TEX0.PSM].rtx(g_gs_renderer->m_mem, off, GSVector4i(0, 0, w, h), s_unswizzle_buffer, pitch, TEXA);
+@@ -7247,14 +7253,21 @@
+ 
+ 			const auto build_start = std::chrono::steady_clock::now();
+ 			static std::vector<u32> sheet(static_cast<size_t>(w * scale) * (h * scale)); // GS thread only; fully rewritten
+-			kzDrawButtonSheet(reinterpret_cast<const u32*>(s_unswizzle_buffer), w, sheet.data(), icons);
++			static std::vector<u8> indices(static_cast<size_t>(w) * h); // GS thread only: one palette index per byte
++			if (hud_words)
++				GSLocalMemory::m_psm[TEX0.PSM].rtxP(g_gs_renderer->m_mem, off, GSVector4i(0, 0, w, h), indices.data(), w, TEXA);
++			if (panel_sheet)
++				kzDrawPanelSheet(reinterpret_cast<const u32*>(s_unswizzle_buffer), w, sheet.data(), indices.data());
++			else
++				kzDrawButtonSheet(reinterpret_cast<const u32*>(s_unswizzle_buffer), w, sheet.data(), icons, hud_words, hud_words ? indices.data() : nullptr);
+ 
+ 			GSTexture* tex = g_gs_device->CreateTexture(w * scale, h * scale, 1, GSTexture::Format::Color);
+ 			if (tex && tex->Update(GSVector4i(0, 0, w * scale, h * scale), sheet.data(), w * scale * sizeof(u32), 0))
+ 			{
+ 				paltex = false;
+ 				const HashCacheEntry entry{tex, 1u, 0u, {0u, alpha_minmax.second}, true, true};
+-				std::fprintf(stderr, "[icons] build frame=%llu palette=%016llx ms=%.1f\n",
++				static unsigned s_icon_builds = 0; // GS thread only
++				std::fprintf(stderr, "[icons] replaced %u builds (%s style=%d hud=%d frame=%llu palette=%016llx ms=%.1f)\n", ++s_icon_builds, panel_sheet ? "panel" : "hud", panel_sheet ? 0 : icons, hud_words,
+ 					static_cast<unsigned long long>(g_perfmon.GetFrame()), static_cast<unsigned long long>(key.CLUTHash),
+ 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count());
+ 				m_hash_cache_replacement_memory_usage += tex->GetMemUsage();

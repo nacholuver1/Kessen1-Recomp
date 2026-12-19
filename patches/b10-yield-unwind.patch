@@ -1,0 +1,18 @@
+b10: explicit yield-unwind flag in PS2Runtime::dispatchGuestBranch / eeCheckpointDue
+File: external/PS2Recomp/ps2xRuntime/src/lib/ps2_runtime.cpp (K1 fork copy; K2 untouched)
+Problem: a safe-point yield returns false with ctx->pc = resume pc. If that pc equals the entryPc of an OUTER
+dispatch frame of the same function (recursion, or a backward edge to the function's own entry), the outer frame
+took `ctx->pc == entryPc` as "call returned" and resumed its caller at the fallthrough, skipping a guest frame
+(Kessen I battle: g++ 2.95 dcast recursion -> garbage jalr / pc=1,2 crashes ~300 s into the first battle).
+Change (hand-written hunks):
+ 1. before dispatchGuestBranch:      static bool g_dispatchYieldUnwind = false;
+ 2. top of dispatchGuestBranch:      g_dispatchYieldUnwind = false;
+ 3. in the checkpointDue() branch:   g_dispatchYieldUnwind = true; return false;
+ 4. after targetFn(...) and the stop/pc==0 check, before the `ctx->pc == entryPc` heuristic:
+                                     if (g_dispatchYieldUnwind) return false;
+ 5. PS2Runtime::eeCheckpointDue:     const bool due = m_eeScheduler->checkpointDue(cycles);
+                                     if (due) g_dispatchYieldUnwind = true;  return due;
+Review: Codex (work/review/yield-result.md): found hunk 5 (backward-edge path); no stale-flag issue (flag is cleared
+at the next dispatch; guest code runs on one executor thread). Open (pre-existing, not seen in K1): a non-call tail
+jump to an active ancestor's entry has the same pc ambiguity.
+Also (diagnostic, off by default): app/main.cpp K1_FASTWATCH=0xADDR[:0xVAL] high-rate guest word poller.

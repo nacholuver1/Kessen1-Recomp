@@ -1,0 +1,859 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Kessen",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Kessen disc for the PlayStation 2, USA (SLUS-20098), as a disc image (.iso).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ],
+      "check": {
+        "iso9660": "SLUS_200.98"
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "kessen1.exe"
+    ],
+    "args": [
+      "--no-launcher",
+      "--no-update-check",
+      "--iso",
+      "{input:game}"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "kessen1.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--iso",
+      "{input:game}"
+    ],
+    "label": "Optional extras (the game itself needs no build step)",
+    "options": [
+      {
+        "id": "hd_pictures_plain",
+        "label": "HD pictures (plain)",
+        "note": "Makes 2x copies of the menu pictures (officer names, side-select plates, title strip, parchment pages) from your disc: a minute, no download. Then set HD Pictures to Plain.",
+        "args": [
+          "--build-hd-pictures",
+          "--hd-pictures",
+          "plain"
+        ],
+        "default": false
+      },
+      {
+        "id": "hd_pictures_ai",
+        "label": "HD pictures (AI)",
+        "note": "The same pictures made with Real-ESRGAN (a 45 MB download, needs a Vulkan graphics card): a few minutes. Then set HD Pictures to AI.",
+        "args": [
+          "--build-hd-pictures",
+          "--hd-pictures",
+          "ai"
+        ],
+        "default": false
+      }
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/kessen1.ini"
+        }
+      ]
+    }
+  ],
+  "exit_codes": {
+    "21": "This is not the US Kessen disc (SLUS-20098), or the disc image cannot be read: choose a disc image of the US release.",
+    "26": "This PC's processor is too old: Kessen I PC needs AVX2 (Intel Haswell 2013, AMD Excavator 2015 or newer)."
+  },
+  "saves": [
+    "{install}/game/disc/mc0",
+    "{install}/game/disc/mc1"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{install}/logs"
+      }
+    ],
+    "screenshots": [
+      {
+        "path": "{install}/Screenshots"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "4:3 is the original picture. Wider ratios widen the battlefield; Auto matches the screen.",
+      "choices": [
+        {
+          "label": "4:3 (original)",
+          "set": {
+            "aspect": "4:3"
+          }
+        },
+        {
+          "label": "Auto (screen shape)",
+          "set": {
+            "aspect": "auto"
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "aspect": "16:10"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "aspect": "16:9"
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "aspect": "21:9"
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "aspect": "32:9"
+          }
+        }
+      ],
+      "defaults": {
+        "aspect": "4:3"
+      }
+    },
+    {
+      "id": "display",
+      "label": "Display mode",
+      "group": "Display",
+      "help": "Borderless fills the screen as a window; Fullscreen takes the display; Windowed uses the resolution below.",
+      "choices": [
+        {
+          "label": "Borderless",
+          "set": {
+            "display": "borderless"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display": "fullscreen"
+          }
+        },
+        {
+          "label": "Windowed",
+          "set": {
+            "display": "windowed"
+          }
+        }
+      ],
+      "defaults": {
+        "display": "borderless"
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "advanced": true,
+      "help": "The display mode Fullscreen switches to, or the Windowed size. Desktop: the screen's own size. More sizes: edit kessen1.ini.",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": {
+            "resolution": "desktop"
+          }
+        },
+        {
+          "label": "1280x720",
+          "set": {
+            "resolution": "1280x720"
+          }
+        },
+        {
+          "label": "1920x1080",
+          "set": {
+            "resolution": "1920x1080"
+          }
+        },
+        {
+          "label": "2560x1440",
+          "set": {
+            "resolution": "2560x1440"
+          }
+        },
+        {
+          "label": "3840x2160",
+          "set": {
+            "resolution": "3840x2160"
+          }
+        }
+      ],
+      "defaults": {
+        "resolution": "desktop"
+      }
+    },
+    {
+      "id": "internal_resolution",
+      "label": "Internal resolution",
+      "group": "Display",
+      "help": "Multiple of the PS2's 640x448 the picture is drawn at. Lower is lighter on weak GPUs and handhelds.",
+      "choices": [
+        {
+          "label": "1x (original)",
+          "set": {
+            "internal_resolution": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "internal_resolution": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "internal_resolution": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "internal_resolution": "4"
+          }
+        },
+        {
+          "label": "6x",
+          "set": {
+            "internal_resolution": "6"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "internal_resolution": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "internal_resolution": "3"
+      }
+    },
+    {
+      "id": "renderer",
+      "label": "Graphics API",
+      "group": "Display",
+      "advanced": true,
+      "help": "Direct3D 11 is the default. Vulkan or Direct3D 12 are for PCs or Proton setups where it fails.",
+      "choices": [
+        {
+          "label": "Direct3D 11",
+          "set": {
+            "renderer": "d3d11"
+          }
+        },
+        {
+          "label": "Direct3D 12",
+          "set": {
+            "renderer": "d3d12"
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "renderer": "vulkan"
+          }
+        }
+      ],
+      "defaults": {
+        "renderer": "d3d11"
+      }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
+      "group": "Display",
+      "help": "Smooths jagged edges. SMAA is sharper (Direct3D 11 only), FXAA is cheaper.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anti_aliasing": "off"
+          }
+        },
+        {
+          "label": "FXAA",
+          "set": {
+            "anti_aliasing": "fxaa"
+          }
+        },
+        {
+          "label": "SMAA",
+          "set": {
+            "anti_aliasing": "smaa"
+          }
+        }
+      ],
+      "defaults": {
+        "anti_aliasing": "fxaa"
+      }
+    },
+    {
+      "id": "texture_filtering",
+      "label": "Texture filtering",
+      "group": "Display",
+      "advanced": true,
+      "help": "As the PS2 is accurate; Forced smooths everything; Nearest is crisp.",
+      "choices": [
+        {
+          "label": "As the PS2",
+          "set": {
+            "texture_filtering": "ps2"
+          }
+        },
+        {
+          "label": "Bilinear (forced)",
+          "set": {
+            "texture_filtering": "forced"
+          }
+        },
+        {
+          "label": "Bilinear (except sprites)",
+          "set": {
+            "texture_filtering": "forced_sprites"
+          }
+        },
+        {
+          "label": "Nearest",
+          "set": {
+            "texture_filtering": "nearest"
+          }
+        }
+      ],
+      "defaults": {
+        "texture_filtering": "ps2"
+      }
+    },
+    {
+      "id": "anisotropic_filtering",
+      "label": "Anisotropic filtering",
+      "group": "Display",
+      "help": "Keeps the ground sharp at low viewing angles.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anisotropic_filtering": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anisotropic_filtering": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anisotropic_filtering": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anisotropic_filtering": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "anisotropic_filtering": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic_filtering": "16"
+      }
+    },
+    {
+      "id": "edge_aa",
+      "label": "Edge anti-aliasing",
+      "group": "Display",
+      "advanced": true,
+      "help": "The PS2's own edge smoothing (AA1), where the game asks for it.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "edge_aa": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "edge_aa": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "edge_aa": "off"
+      }
+    },
+    {
+      "id": "sharpening",
+      "label": "Sharpening",
+      "group": "Display",
+      "help": "A little extra crispness for the game picture.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "sharpening": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "sharpening": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "sharpening": "off"
+      }
+    },
+    {
+      "id": "fine_depth",
+      "label": "Fine depth",
+      "group": "Display",
+      "help": "Stops flickering of overlapping surfaces, a fault the PS2 game has itself. Off draws depth as the PS2 did.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "fine_depth": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "fine_depth": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "fine_depth": "on"
+      }
+    },
+    {
+      "id": "dithering",
+      "label": "Dithering",
+      "group": "Display",
+      "help": "The PS2 adds a fine dot pattern to hide its limited colours; it shows as a screen door in fog. Off removes it (smoother, may show faint colour steps). Original: as the PS2. Command line: --dithering original|off.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "dithering": "original"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "dithering": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "dithering": "original"
+      }
+    },
+    {
+      "id": "wide_2d",
+      "label": "Widescreen menus",
+      "group": "Display",
+      "help": "Wider than 4:3: menus and portraits keep their shape instead of stretching. Experimental in Kessen I.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wide_2d": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "wide_2d": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "wide_2d": "off"
+      }
+    },
+    {
+      "id": "movies",
+      "label": "Movies",
+      "group": "Display",
+      "help": "4:3 shows the story movies whole with black bars. Zoom fills the screen's width; the movies' own letterbox bars are cut.",
+      "choices": [
+        {
+          "label": "4:3 with black bars",
+          "set": {
+            "movies": "4:3"
+          }
+        },
+        {
+          "label": "Zoom to fill",
+          "set": {
+            "movies": "zoom"
+          }
+        }
+      ],
+      "defaults": {
+        "movies": "4:3"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "vsync": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "on"
+      }
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS counter",
+      "group": "Display",
+      "help": "Frames per second in the corner. F1 switches it in game.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "fps_counter": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "fps_counter": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "fps_counter": "on"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Audio",
+      "help": "The game's sound and music.",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "volume": "0"
+          }
+        },
+        {
+          "label": "25%",
+          "set": {
+            "volume": "25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "volume": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "volume": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "volume": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "volume": "100"
+      }
+    },
+    {
+      "id": "sound_engine",
+      "label": "Sound engine",
+      "group": "Audio",
+      "help": "PCSX2 has the PS2's reverb and noise effects. Standard is the toolkit's own engine.",
+      "choices": [
+        {
+          "label": "Standard",
+          "set": {
+            "sound_engine": "standard"
+          }
+        },
+        {
+          "label": "PCSX2",
+          "set": {
+            "sound_engine": "pcsx2"
+          }
+        }
+      ],
+      "defaults": {
+        "sound_engine": "standard"
+      }
+    },
+    {
+      "id": "rumble",
+      "label": "Rumble",
+      "group": "Controls",
+      "help": "Controller vibration (Xbox-style controllers).",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "rumble": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "rumble": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "rumble": "on"
+      }
+    },
+    {
+      "id": "button_icons",
+      "label": "Button Icons",
+      "group": "Controls",
+      "help": "Redraws the D-pad, face-button and L1/R1/L2/R2 pictures sharper (the memory card prompt, the battle HUD). Original leaves them as the game draws them; Auto picks Xbox or PlayStation by your controller.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "button_icons": "original"
+          }
+        },
+        {
+          "label": "Auto (by controller)",
+          "set": {
+            "button_icons": "auto"
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "button_icons": "playstation"
+          }
+        },
+        {
+          "label": "Xbox",
+          "set": {
+            "button_icons": "xbox"
+          }
+        }
+      ],
+      "defaults": {
+        "button_icons": "original"
+      }
+    },
+    {
+      "id": "battle_hud",
+      "label": "Battle HUD Words",
+      "group": "Display",
+      "help": "Rounds the steps and corners of the battle screen's words and digits (Troops, Special, Information, Left, Unit, Gone, Time, formation names, numbers). Same look, same places. Original leaves them as the game draws them. Command line: --battle-hud original|sharp.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "battle_hud": "original"
+          }
+        },
+        {
+          "label": "Sharp",
+          "set": {
+            "battle_hud": "sharp"
+          }
+        }
+      ],
+      "defaults": {
+        "battle_hud": "original"
+      }
+    },
+    {
+      "id": "hd_pictures",
+      "label": "HD Pictures",
+      "group": "Display",
+      "help": "Sharper officer-name lists, side-select plates, title strip and parchment pages, at 2x, made on this PC from your disc (the HD pictures build step, or the launcher's HD Pictures row). Same look as the original, crisper edges; nothing is redrawn. Plain needs no download, AI uses Real-ESRGAN. Off shows the original pictures. Without a finished pack the originals are drawn. Command line: --hd-pictures off|plain|ai, --build-hd-pictures.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "hd_pictures": "off"
+          }
+        },
+        {
+          "label": "Plain",
+          "set": {
+            "hd_pictures": "plain"
+          }
+        },
+        {
+          "label": "AI",
+          "set": {
+            "hd_pictures": "ai"
+          }
+        }
+      ],
+      "defaults": {
+        "hd_pictures": "off"
+      }
+    },
+    {
+      "id": "mouse",
+      "label": "Mouse",
+      "group": "Controls",
+      "help": "Use the mouse beside the keyboard: movement drives a stick, buttons and wheel press PS2 buttons. Click in the game to use it, F2 releases it.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mouse": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mouse": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse": "off"
+      }
+    },
+    {
+      "id": "mouse_moves",
+      "label": "Mouse movement drives",
+      "group": "Controls",
+      "help": "The stick the mouse pushes.",
+      "choices": [
+        {
+          "label": "Right stick",
+          "set": {
+            "mouse_moves": "right_stick"
+          }
+        },
+        {
+          "label": "Left stick",
+          "set": {
+            "mouse_moves": "left_stick"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_moves": "right_stick"
+      }
+    },
+    {
+      "id": "mouse_sensitivity",
+      "label": "Mouse sensitivity",
+      "group": "Controls",
+      "help": "Higher: the stick reaches full push with slower mouse movement.",
+      "choices": [
+        {
+          "label": "Low",
+          "set": {
+            "mouse_sensitivity": "3"
+          }
+        },
+        {
+          "label": "Normal",
+          "set": {
+            "mouse_sensitivity": "5"
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "mouse_sensitivity": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_sensitivity": "5"
+      }
+    },
+    {
+      "id": "card_backup",
+      "label": "Memory card backup",
+      "group": "General",
+      "help": "Copies the memory card to the backups folder at each start; the newest five are kept.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "card_backup": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "card_backup": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "card_backup": "on"
+      }
+    }
+  ]
+}

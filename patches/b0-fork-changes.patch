@@ -1,0 +1,197 @@
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -1,5 +1,6 @@
+ #include "iop_emulator.h"
+ #include "ps2x/iop/iop_host_spu2.h"
++#include "ps2x/iop/iop_observer.h"
+ #include "imports/iop_cdvd.h"
+ #include "imports/iop_dmacman.h"
+ #include "core/iop_cpu.h"
+@@ -39,6 +40,16 @@
+ // Diagnostics (Kessen II, 2026-11-29): guest calls (interrupt handlers, callbacks, RPC handlers) whose
+ // instruction budget ran out before they returned, so they were cut off mid-way. Read from another
+ // host thread by ps2xIopCallsCut().
++// Kessen I stage B0: the import observer (ps2x/iop/iop_observer.h); null = off.
++static std::atomic<ps2x::iop::IopImportObserver> g_iopImportObserver{nullptr};
++namespace ps2x::iop
++{
++    void iopSetImportObserver(IopImportObserver observer)
++    {
++        g_iopImportObserver.store(observer, std::memory_order_relaxed);
++    }
++}
++
+ static std::atomic<uint64_t> g_iopCallsCut{0};
+ static std::atomic<uint32_t> g_iopLastCutAddress{0};
+ static std::atomic<uint32_t> g_iopLastCutPc{0};
+@@ -697,7 +708,29 @@
+                     // A thread's poll loop proven idle: stop the slice at this import (not yet made).
+                     if (g_iopPollSkip && pollThread != nullptr && &cpu == &pollThread->cpu && pollLoopAtImport(*import, cpu))
+                         return false;
++                    // Kessen I stage B0: observer of every import (off unless the app installs one).
++                    const ps2x::iop::IopImportObserver observer = g_iopImportObserver.load(std::memory_order_relaxed);
++                    ps2x::iop::IopImportEvent observed;
++                    if (observer)
++                    {
++                        observed.library = import->library.c_str();
++                        observed.ordinal = import->ordinal;
++                        observed.version = import->version;
++                        observed.ra = cpu.gpr[31];
++                        observed.a0 = cpu.gpr[4];
++                        observed.a1 = cpu.gpr[5];
++                        observed.a2 = cpu.gpr[6];
++                        observed.a3 = cpu.gpr[7];
++                        observed.iopCycles = totalCycles;
++                    }
+                     const ImportDisposition disposition = dispatchImport(*import, cpu);
++                    if (observer)
++                    {
++                        observed.v0 = cpu.gpr[2];
++                        observed.disposition = disposition == ImportDisposition::Handled ? 0
++                                               : disposition == ImportDisposition::JumpToGuest ? 1 : 2;
++                        observer(observed);
++                    }
+                     ++totalInstructions;
+                     ++totalCycles;
+                     if (outsideWaitReady != nullptr && &cpu == outsideWaitThreadCpu && !outsideWaitWoke &&
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1611,7 +1611,7 @@
+                           "Please report this with the log; the details are in it.",
+                           sourcePc, targetPc);
+             std::thread([msg = std::string(text)]()
+-                        { MessageBoxA(nullptr, msg.c_str(), "Kessen II PC: missing function", 0x30u /* MB_ICONWARNING */); })
++                        { MessageBoxA(nullptr, msg.c_str(), "Kessen I PC: missing function", 0x30u /* MB_ICONWARNING */); })
+                 .detach();
+         }
+ #endif
+@@ -1635,6 +1635,15 @@
+     }
+ }
+ 
++// Kessen I stage B0: observer of the runtime branch dispatcher (app/k1_instrument.cpp declares the setter where it is
++// used; no header, the runtime headers are the game code's ABI). Null = off.
++using Ps2BranchObserver = void (*)(PS2Runtime *, uint8_t *, R5900Context *, uint32_t target, uint32_t source, uint32_t kind);
++static std::atomic<Ps2BranchObserver> g_ps2BranchObserver{nullptr};
++void ps2xSetBranchObserver(Ps2BranchObserver observer)
++{
++    g_ps2BranchObserver.store(observer, std::memory_order_relaxed);
++}
++
+ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      R5900Context *ctx,
+                                      uint32_t targetPc,
+@@ -1646,6 +1655,10 @@
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+ 
++    // Kessen I stage B0: observer of every guest branch that reaches the runtime dispatcher (null = off).
++    if (const Ps2BranchObserver observer = g_ps2BranchObserver.load(std::memory_order_relaxed))
++        observer(this, rdram, ctx, targetPc, sourcePc, static_cast<uint32_t>(kind));
++
+     // Every inter-function transfer is also a deterministic EE safe point.
+     // Backward edges inside generated functions use eeCheckpointDue(), while
+     // this charge bounds straight-line call chains that have no local loop.
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -267,6 +267,14 @@
+     set(FFMPEG_LIB_DIR "${FFMPEG_SOURCE_DIR}/bin")
+     set(FFMPEG_BIN_DIR "${FFMPEG_SOURCE_DIR}/bin")
+ 
++    # Kessen I port (stage B0): PS2X_FFMPEG_LOCAL_DIR = an already extracted copy of the same prebuilt package
++    # (include/ and bin/): nothing is downloaded and no ffmpeg_external target exists.
++    if(PS2X_FFMPEG_LOCAL_DIR)
++        set(FFMPEG_SOURCE_DIR "${PS2X_FFMPEG_LOCAL_DIR}")
++        set(FFMPEG_INCLUDE_DIR "${FFMPEG_SOURCE_DIR}/include")
++        set(FFMPEG_LIB_DIR "${FFMPEG_SOURCE_DIR}/bin")
++        set(FFMPEG_BIN_DIR "${FFMPEG_SOURCE_DIR}/bin")
++    else()
+     ExternalProject_Add(ffmpeg_external
+         URL "${FFMPEG_PREBUILT_URL}"
+         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+@@ -281,6 +289,7 @@
+         "${FFMPEG_LIB_DIR}/swresample.lib"
+         "${FFMPEG_LIB_DIR}/swscale.lib"
+     )
++    endif()
+ 
+     # Link against the import libraries shipped with the Windows DLLs.
+     add_library(ffmpeg_avcodec STATIC IMPORTED GLOBAL)
+@@ -288,35 +297,45 @@
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avcodec.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avcodec ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avcodec ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_avformat STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_avformat PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avformat.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avformat ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avformat ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_avutil STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_avutil PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/avutil.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_avutil ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_avutil ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_swresample STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_swresample PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/swresample.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_swresample ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_swresample ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg_swscale STATIC IMPORTED GLOBAL)
+     set_target_properties(ffmpeg_swscale PROPERTIES
+         IMPORTED_LOCATION "${FFMPEG_LIB_DIR}/swscale.lib"
+         INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+     )
+-    add_dependencies(ffmpeg_swscale ffmpeg_external)
++    if(TARGET ffmpeg_external)
++        add_dependencies(ffmpeg_swscale ffmpeg_external)
++    endif()
+ 
+     add_library(ffmpeg INTERFACE)
+     target_link_libraries(ffmpeg INTERFACE
+--- a/dev/null
++++ b/ps2xIOP/include/ps2x/iop/iop_observer.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include <cstdint>
++
++// Kessen I port, stage B0 (2026-12-15): an optional observer of every IOP import call, for the off-by-default
++// instrumentation in the app (app/k1_instrument.cpp). Nothing changes while no observer is installed
++// (one pointer test per import). Runs on the thread that runs the IOP; the event is valid during the call only.
++namespace ps2x::iop
++{
++    struct IopImportEvent
++    {
++        const char *library = ""; // import library name, e.g. "cdvdman"
++        uint32_t ordinal = 0;
++        uint32_t version = 0;
++        uint32_t ra = 0;               // caller (return address) of the import stub
++        uint32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0; // argument registers on entry
++        uint32_t v0 = 0;               // v0 after the call (0 for a missing import)
++        uint64_t iopCycles = 0;        // IOP cycle counter at the call
++        int disposition = 0;           // 0 handled by the host, 1 jumped to a loaded module's export, 2 MISSING (v0 forced 0)
++    };
++
++    using IopImportObserver = void (*)(const IopImportEvent &);
++    void iopSetImportObserver(IopImportObserver observer);
++}

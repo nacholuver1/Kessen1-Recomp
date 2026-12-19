@@ -1,0 +1,41 @@
+--- external/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp.orig
++++ external/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -7197,8 +7197,8 @@
+ // This really needs a better home...
+ extern bool FMVstarted;
+ 
+-// Kessen II PC: the game's button pictures are one 512x128 paletted sheet; kzgs redraws it 4x larger with sharp
+-// PlayStation or Xbox icons (external/kzgs/src/kz_button_icons.cpp).
++// Kessen I PC: the game's button pictures are cells of the battle HUD's 512x256 (TW 9, TH 8) paletted sheet; kzgs redraws it
++// 4x larger with sharp PlayStation or Xbox icons (external/kzgs/src/kz_button_icons.cpp). (Kessen II's sheet was 512x128.)
+ int KzButtonIconStyle();
+ bool KzIsButtonSheet(u64 tex_hash);
+ void kzDrawButtonSheet(const u32* src, int src_pitch, u32* dst, int style);
+@@ -7225,7 +7225,7 @@
+ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
+ {
+ 	const int icons = KzButtonIconStyle();
+-	if (icons != 0 && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 && TEX0.TH == 7 && clut && !region.HasX() && !region.HasY() &&
++	if (icons != 0 && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 && TEX0.TH == 8 && clut && !region.HasX() && !region.HasY() &&
+ 		!g_gs_renderer->m_mem.m_clut.GetGPUTexture()) // a palette drawn by the GPU: the game's own path
+ 	{
+ 		HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, clut, lod, region)};
+@@ -7239,7 +7239,7 @@
+ 				return &it->second;
+ 			}
+ 
+-			constexpr int w = 512, h = 128, scale = 4;
++			constexpr int w = 512, h = 256, scale = 4;
+ 			constexpr u32 pitch = w * sizeof(u32);
+ 			const GSOffset off(g_gs_renderer->m_mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM));
+ 			GSLocalMemory::m_psm[TEX0.PSM].rtx(g_gs_renderer->m_mem, off, GSVector4i(0, 0, w, h), s_unswizzle_buffer, pitch, TEXA);
+@@ -7254,7 +7254,8 @@
+ 			{
+ 				paltex = false;
+ 				const HashCacheEntry entry{tex, 1u, 0u, {0u, alpha_minmax.second}, true, true};
+-				std::fprintf(stderr, "[icons] build frame=%llu palette=%016llx ms=%.1f\n",
++				static unsigned s_icon_builds = 0; // GS thread only
++				std::fprintf(stderr, "[icons] replaced %u builds (frame=%llu palette=%016llx ms=%.1f)\n", ++s_icon_builds,
+ 					static_cast<unsigned long long>(g_perfmon.GetFrame()), static_cast<unsigned long long>(key.CLUTHash),
+ 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count());
+ 				m_hash_cache_replacement_memory_usage += tex->GetMemUsage();

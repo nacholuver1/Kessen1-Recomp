@@ -1,0 +1,8 @@
+{
+ "format": 1,
+ "about": "K1 overrides for tools/make_recomp_config.py (Stage A). Empty: nothing needed yet; patches and unbinds are added after first-boot findings.",
+ "skip": [],
+ "extra_stubs": [],
+ "unbind": [],
+ "patches": []
+}
