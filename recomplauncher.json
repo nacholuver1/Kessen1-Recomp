@@ -625,29 +625,6 @@
       }
     },
     {
-      "id": "sound_engine",
-      "label": "Sound engine",
-      "group": "Audio",
-      "help": "PCSX2 has the PS2's reverb and noise effects. Standard is the toolkit's own engine.",
-      "choices": [
-        {
-          "label": "Standard",
-          "set": {
-            "sound_engine": "standard"
-          }
-        },
-        {
-          "label": "PCSX2",
-          "set": {
-            "sound_engine": "pcsx2"
-          }
-        }
-      ],
-      "defaults": {
-        "sound_engine": "standard"
-      }
-    },
-    {
       "id": "rumble",
       "label": "Rumble",
       "group": "Controls",

@@ -2,7 +2,8 @@
 import sys,struct,re,bisect,collections
 sys.path.insert(0,r'D:\Tools\spimdisasm')
 import rabbitizer
-K1=r'F:/Kessen/work/k1/files/SLUS_200.98'
+import os
+K1=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'game','SLUS_200.98')
 K2=r'D:/Kessen II/game/analysis/SLUS_202.75.app.elf'
 TEXT0=0x200000; TEXT1=0x200000+0x19f37c
 GP=0x4b77f0

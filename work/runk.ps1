@@ -14,11 +14,12 @@ public class Win {
 }
 "@
 [Win]::SetProcessDPIAware() | Out-Null
-$root = 'F:\Kessen\k1proj'
+$root = Split-Path $PSScriptRoot   # project folder
+$iso = Join-Path (Split-Path $root) 'Kessen (USA).iso'
 $run = "$root\work\$Name"
 New-Item -ItemType Directory -Force "$run", "$run\fbshots", "$run\cwd", "$run\shots", "$run\mcbak" | Out-Null
-Copy-Item "$root\game\disc\mc0" "$run\mcbak\mc0" -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item "$root\game\disc\mc1" "$run\mcbak\mc1" -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item "$root\game\mc0" "$run\mcbak\mc0" -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item "$root\game\mc1" "$run\mcbak\mc1" -Recurse -Force -ErrorAction SilentlyContinue
 $exe = "$root\out\k1\Release\kessen1.exe"
 if (-not $Lean) {
 $env:K1_THREAD_LOG = '1'
@@ -35,7 +36,7 @@ $env:K1_CD_LOG = '1'
 }
 $env:K1_GS_DIAG_DIR = $run
 foreach ($kv in ($ExtraEnv -split ';')) { if ($kv -match '^(\w+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] } }
-$args1 = "--iso `"F:\Kessen\Kessen (USA).iso`" --elf `"$root\game\SLUS_200.98`" --seconds $Seconds --gs $Gs --spu2 $Spu2 $ExtraArgs"
+$args1 = "--iso `"$iso`" --elf `"$root\game\SLUS_200.98`" --seconds $Seconds --gs $Gs --spu2 $Spu2 $ExtraArgs"
 if ($Script -ne '') { $args1 += " --input `"$Script`" --shots-dir `"$run\fbshots`" --shot-every $ShotEvery" }
 $t0 = Get-Date
 "start $($t0.ToString('o'))" | Out-File "$run\times.txt"
@@ -108,4 +109,4 @@ $p.WaitForExit()
 "stop $((Get-Date).ToString('o')) exit=$($p.ExitCode) elapsed=$(((Get-Date) - $t0).TotalSeconds)" | Add-Content "$run\times.txt"
 Get-Process kessen1 -ErrorAction SilentlyContinue | Out-String | Add-Content "$run\times.txt"
 
-foreach ($m in 'mc0','mc1') { if (Test-Path "$run\mcbak\$m") { Remove-Item "$root\game\disc\$m" -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item "$run\mcbak\$m" "$root\game\disc\$m" -Recurse -Force } }
+foreach ($m in 'mc0','mc1') { if (Test-Path "$run\mcbak\$m") { Remove-Item "$root\game\$m" -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item "$run\mcbak\$m" "$root\game\$m" -Recurse -Force } }

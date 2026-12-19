@@ -179,9 +179,10 @@ namespace kessen2
         std::filesystem::path g_cardFolder;
         std::filesystem::path cardFolder() { return g_cardFolder.empty() ? exeDir() / "game" / "disc" / "mc0" : g_cardFolder; }
 
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kDiag, kVolume, kKeyboard, kController, kMouseRow,
                        kRumble, kButtonIcons, kBattleHud, kHdPictures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows,
-                       kHdMovies /* hidden: after kMainRows, so no row is shown (release decision 2026-12-17); code kept for later */ };
+                       kHdMovies, /* hidden: after kMainRows, so no row is shown (release decision 2026-12-17); code kept for later */
+                       kSoundEngine /* hidden too: the PCSX2 engine is silent in Kessen I (2026-12-19) */ };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gDithering, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.

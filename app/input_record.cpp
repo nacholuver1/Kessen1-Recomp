@@ -25,12 +25,15 @@
 #include "runtime/ee_scheduler.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace
@@ -83,6 +86,17 @@ namespace
         if (g_mapper) // the player's bindings first: what is recorded is what the game gets
             g_mapper(port, pressed, sticks);
         const uint64_t vsync = g_runtime ? g_runtime->eeScheduler().currentVSyncTick() : 0;
+        // Test switch K1_TEST_STALL=<vsync>:<ms>: hold the game thread once, to imitate a stall.
+        static const char *stall = std::getenv("K1_TEST_STALL");
+        static bool stalled = false;
+        unsigned long long stallAt = 0;
+        unsigned stallMs = 0;
+        if (stall && !stalled && std::sscanf(stall, "%llu:%u", &stallAt, &stallMs) == 2 && vsync >= stallAt)
+        {
+            stalled = true;
+            std::cout << "[kessen1] test stall " << stallMs << " ms at vsync " << vsync << std::endl;
+            std::this_thread::sleep_for(std::chrono::milliseconds(stallMs));
+        }
         if (!g_replay.empty())
         {
             // The last event at or before this VBlank; events only move forward.

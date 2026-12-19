@@ -825,8 +825,7 @@ int main(int argc, char *argv[])
         }
         wrapperSettings = st;
         opt.player = true;
-        if (!opt.spu2Set && st.soundEngine == "pcsx2")
-            opt.spu2 = kessen2::Spu2Engine::Pcsx2;
+        // sound_engine = pcsx2 in an ini is ignored: that engine is silent in Kessen I (--spu2 pcsx2 still selects it for tests)
         // Before the runtime starts: its picture and sound settings are read once.
         applyPlayerSettings(st);
         settingsApplied = true;

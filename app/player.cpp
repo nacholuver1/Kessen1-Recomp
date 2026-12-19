@@ -183,7 +183,7 @@ namespace kessen2
 
         // ---- movies ----
         uint64_t g_lastPictures = 0;
-        double g_lastMovieTime = 0.0;
+        uint64_t g_lastMovieVSync = 0;
         bool g_sawMovie = false;
         float g_shownCrop = 1.0f;
 
@@ -386,20 +386,22 @@ namespace kessen2
             ClearWindowState(FLAG_VSYNC_HINT);
     }
 
-    void playerFrame(PS2Runtime &)
+    void playerFrame(PS2Runtime &runtime)
     {
         if (!g_active)
             return;
         ++g_frameNo;
         // Movies at 4:3: a movie is on while the game keeps taking pictures from the MPEG decoder.
+        // Counted in guest VBlanks, not wall time: a stall must not end the movie and widen its box.
+        const uint64_t vsync = runtime.memory().gs().vsyncTick.load(std::memory_order_acquire); // atomic copy: this is not the game thread
         const uint64_t pictures = ps2MpegPictureCount();
         if (pictures != g_lastPictures)
         {
             g_lastPictures = pictures;
-            g_lastMovieTime = GetTime();
+            g_lastMovieVSync = vsync;
             g_sawMovie = true;
         }
-        const bool movie = g_sawMovie && GetTime() - g_lastMovieTime < 0.34;
+        const bool movie = g_sawMovie && vsync - g_lastMovieVSync <= 90; // 1.5 s of game time: rides over the gap between two clips
         // 4:3: the movie at its frame's own shape, black bars at the sides. Zoom: the 4:3 frame fills the screen's
         // width and its top and bottom are cut (the game's movies are 640x352 letterboxed in 640x448, so at 16:9 only
         // the letterbox bars go).
@@ -412,6 +414,7 @@ namespace kessen2
         {
             g_shownAspect = shown;
             g_shownCrop = crop;
+            std::cout << "[kessen1] picture box " << shown << " (movie " << movie << ") at vsync " << vsync << std::endl;
             ps2SetDisplayAspect(shown); // from the next presented frame
             wide2d::setShownAspect(shown);
             ps2SetDisplayCrop(crop);
