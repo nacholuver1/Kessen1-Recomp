@@ -1,10 +1,10 @@
 """Item 4: section-specific census of data words pointing into .text, and features of the unresolved (306) words.
 Reuses Img/sx16 from k1_jumptables.py (imported without running main). Read-only. Writes work\\recon_dataword.json."""
 import importlib.util, json, bisect, os, struct, collections
-T = r"E:\Kessen\k1proj"
+T = r"F:\Kessen\k1proj"
 spec = importlib.util.spec_from_file_location("k1jt", os.path.join(T, "tools", "k1_jumptables.py"))
 jt = importlib.util.module_from_spec(spec); spec.loader.exec_module(jt)
-ELF = r"E:\Kessen\work\k1\files\SLUS_200.98"
+ELF = r"F:\Kessen\work\k1\files\SLUS_200.98"
 img = jt.Img(ELF)
 TEXT_LO, TEXT_HI = jt.TEXT_LO, jt.TEXT_HI
 # ---- function rows (same rule as k1_jumptables.main: merged CSV, containing() scan back 8 rows)

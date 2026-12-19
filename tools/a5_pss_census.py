@@ -2,8 +2,8 @@
 Parses: pack headers (SCR, mux rate), system header, PES streams, video ES (sequence hdr/ext, GOP, picture types, picture coding ext), private stream 1 (substream bytes, SShd), audio statistics."""
 import struct,re,json,sys,os,collections,ctypes,hashlib
 ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(),0x4000)  # BELOW_NORMAL
-ISO='E:/Kessen/Kessen (USA).iso'
-L=[l.split('\t') for l in open('E:/Kessen/work/k1/filelist2.txt').read().splitlines()[1:]]
+ISO='F:/Kessen/Kessen (USA).iso'
+L=[l.split('\t') for l in open('F:/Kessen/work/k1/filelist2.txt').read().splitlines()[1:]]
 movies=[(p,int(lba),int(sz)) for p,lba,sz,*_ in L if p.startswith('MOVIE/') and p.endswith('.PSS')]
 FPS={1:23.976,2:24,3:25,4:29.97,5:30,6:50,7:59.94,8:60}
 def scr(b):
@@ -121,4 +121,4 @@ if __name__=='__main__':
     f=open(ISO,'rb'); out={}
     for k,(p,lba,sz) in enumerate(movies):
         out[p]=parse(f,lba,sz); print(k,p,sz,out[p].get('fps'),out[p].get('duration_s_frames'),out[p].get('sshd'),flush=True)
-    json.dump(out,open('E:/Kessen/k1proj/work/a5_census.json','w'),indent=1)
+    json.dump(out,open('F:/Kessen/k1proj/work/a5_census.json','w'),indent=1)

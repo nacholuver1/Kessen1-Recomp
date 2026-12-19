@@ -1,4 +1,4 @@
-Set-Location E:\Kessen\k1proj
+Set-Location F:\Kessen\k1proj
 $s=(Get-Content work\s44.txt -Raw).Trim()
 $variants = @(
  @{n='run126'; e='K1_W2D_OFF=1'},

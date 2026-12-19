@@ -1,4 +1,4 @@
-﻿Set-Location E:\Kessen\k1proj
+﻿Set-Location F:\Kessen\k1proj
 $s=(Get-Content work\s44.txt -Raw).Trim()
-& powershell -NoProfile -File work\runk.ps1 -Name run122 -Seconds 150 -Lean -ShotTimes "125" -Script $s -ExtraEnv 'PS2X_SPU2_LOG=1;PS2X_RPC_COUNT=1;PS2X_PERF_LOG=1;PS2X_AUDIO_CAPTURE=E:\Kessen\k1proj\work\run122.wav' -ExtraArgs '--player'
+& powershell -NoProfile -File work\runk.ps1 -Name run122 -Seconds 150 -Lean -ShotTimes "125" -Script $s -ExtraEnv 'PS2X_SPU2_LOG=1;PS2X_RPC_COUNT=1;PS2X_PERF_LOG=1;PS2X_AUDIO_CAPTURE=F:\Kessen\k1proj\work\run122.wav' -ExtraArgs '--player'
 "done" | Set-Content work\sfx122.done

@@ -34,9 +34,9 @@ def names(toml,log):
     unnamed=set(int(a,16) for a in re.findall(r'^Function sub_([0-9A-Fa-f]{8}) signature',l,re.M))
     named_log=set(re.findall(r'^Function (\S+) signature',l,re.M))
     return d,unnamed,named_log
-K1='E:/Kessen/work/k1/files/SLUS_200.98'; K2='D:/Kessen II/game/analysis/SLUS_202.75.app.elf'
+K1='F:/Kessen/work/k1/files/SLUS_200.98'; K2='D:/Kessen II/game/analysis/SLUS_202.75.app.elf'
 e1,s1=load(K1); e2,s2=load(K2)
-d1,u1,nl1=names('E:/Kessen/work/cmp/an/k1_analyzer.toml','E:/Kessen/work/cmp/an/analyzer.log')
+d1,u1,nl1=names('F:/Kessen/work/cmp/an/k1_analyzer.toml','F:/Kessen/work/cmp/an/analyzer.log')
 d2,u2,nl2=names('D:/Kessen II/game/analysis/kessen2_analyzer.toml','D:/Kessen II/work/analyzer.log')
 print('K1: toml named addrs',len(d1),'unnamed sub_ in log',len(u1),'| K2: toml named addrs',len(d2),'unnamed',len(u2))
 # K2 reference: named functions with body >=8 insns (skip tiny)
@@ -62,7 +62,7 @@ for a,n in d1.items():
 print(f'sanity: same-named function in K1 and K2 with identical normalized first<=24 insns: {agree}/{tot}')
 # strings naming functions
 import re as _r
-s=open('E:/Kessen/work/k1/strings.txt',errors='replace').read()
+s=open('F:/Kessen/work/k1/strings.txt',errors='replace').read()
 cands=set(_r.findall(r'\b(sce[A-Z][A-Za-z0-9]{2,30})\b',s))
 print('distinct sceXxx identifiers appearing in K1 strings.txt:',len(cands))
 named_in_k1={n for n in (set(d1.values())|nl1)}

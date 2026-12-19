@@ -9,13 +9,13 @@ public class Win2 {
 }
 "@
 [Win2]::SetProcessDPIAware() | Out-Null
-$root = 'E:\Kessen\k1proj'
+$root = 'F:\Kessen\k1proj'
 $c = "$root\work\clean1"
 $out = "$root\work\clean1-out"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $out | Out-Null
 $t0 = Get-Date
-$p = Start-Process -FilePath "$c\kessen1.exe" -ArgumentList "--iso `"E:\Kessen\Kessen (USA).iso`" --elf `"$root\game\SLUS_200.98`" --seconds 20 --player" -WorkingDirectory $c -RedirectStandardOutput "$out\stdout.log" -RedirectStandardError "$out\stderr.log" -PassThru
+$p = Start-Process -FilePath "$c\kessen1.exe" -ArgumentList "--iso `"F:\Kessen\Kessen (USA).iso`" --elf `"$root\game\SLUS_200.98`" --seconds 20 --player" -WorkingDirectory $c -RedirectStandardOutput "$out\stdout.log" -RedirectStandardError "$out\stderr.log" -PassThru
 $h0 = $p.Handle
 "pid $($p.Id)" | Set-Content "$out\times.txt"
 function Shot($name) {

@@ -1,5 +1,5 @@
 import re,glob,collections
-d1=open('E:/Kessen/work/k1/files/SLUS_200.98','rb').read()
+d1=open('F:/Kessen/work/k1/files/SLUS_200.98','rb').read()
 rt=sorted({m.group().decode() for m in re.finditer(rb'(?:Q\d)?(?:\d{1,2}[A-Za-z_]\w+)+',d1[0x255000:0x2b0000]) if re.match(r'^(Q\d)?\d{1,2}C[A-Z]',m.group().decode())})
 print('K1 RTTI-like names',len(rt)); print(rt[:200])
 # base identifiers

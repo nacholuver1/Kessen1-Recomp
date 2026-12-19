@@ -111,8 +111,8 @@ M2['shared_total']=len(C1&C2); M2['shared_sdk_like']=sum(1 for x in C1&C2 if sdk
 M2['shared_non_sdk_sample']=sorted([x for x in C1&C2 if not sdk(x)],key=len,reverse=True)[:40]
 # Koei IOP drivers control
 def irx_strs(p): return content(strs(open(p,'rb').read()))
-I1=irx_strs('E:/Kessen/work/k1/files/KOEIADS.IRX'); I1b=irx_strs('E:/Kessen/work/k1/files/KESSOUND.IRX'); I2=irx_strs(K2D+'game/disc/MODULES/KOEISND.IRX')
-L1=irx_strs('E:/Kessen/work/k1/files/MODULES/LIBSD.IRX'); L2=irx_strs(K2D+'game/disc/MODULES/LIBSD.IRX')
+I1=irx_strs('F:/Kessen/work/k1/files/KOEIADS.IRX'); I1b=irx_strs('F:/Kessen/work/k1/files/KESSOUND.IRX'); I2=irx_strs(K2D+'game/disc/MODULES/KOEISND.IRX')
+L1=irx_strs('F:/Kessen/work/k1/files/MODULES/LIBSD.IRX'); L2=irx_strs(K2D+'game/disc/MODULES/LIBSD.IRX')
 M2['I_KOEIADS_vs_KOEISND']=sov(I1,I2); M2['I_KESSOUND_vs_KOEISND']=sov(I1b,I2); M2['I_KOEIADS_vs_KESSOUND']=sov(I1,I1b); M2['S_LIBSD_K1_vs_K2']=sov(L1,L2)
 M2['I_shared_KOEI_sample']=sorted(I2&(I1|I1b),key=len,reverse=True)[:15]
 # ---------------- measure 3: COP2 offset histograms
@@ -164,5 +164,5 @@ M3={'funcs(>=10 lqc2/sqc2) K1 engine / K1 SDK / K2 all / K2 A / K2 B / K2 SDK':[
 top=lambda H,n=10: [(k[0],k[1],c) for k,c in H.most_common(n)]
 M3['top K1 engine']=top(H1e); M3['top K2 all']=top(H2all); M3['top K1 SDK']=top(H1s); M3['top K2 SDK']=top(H2s)
 out={'M1_floats':M1,'M2_strings':M2,'M3_cop2':M3}
-json.dump(out,open('E:/Kessen/k1proj/work/cal3_lineage.json','w'),indent=1,default=str)
+json.dump(out,open('F:/Kessen/k1proj/work/cal3_lineage.json','w'),indent=1,default=str)
 print(json.dumps(out,indent=1,default=str)[:9000])

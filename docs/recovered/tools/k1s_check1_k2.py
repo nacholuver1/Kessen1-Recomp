@@ -47,7 +47,7 @@ for p in ('MODULES/KOEISND.IRX','MODULES/MCMAN.IRX'):
     o,sz=files[p]
     with open(ISO,'rb') as f: s,_=C.scan(f,o,sz)
     summ('K2 '+p+' (IOP code, R3000)',s)
-np.savez(r'E:\Kessen\work\cmp\k2_code_scores.npz',**out)
+np.savez(r'F:\Kessen\work\cmp\k2_code_scores.npz',**out)
 code=np.concatenate([out['elf_text'],out['bns_code']]); non=np.concatenate([out['bns_non'],out['LINKDATA.ANS'],out['LINKDATA.CNS']])
 print('threshold sweep (code recall / non-code false-positive):')
 for t in (4,6,8,10,12,16,20,24):

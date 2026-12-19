@@ -1,5 +1,5 @@
 import json,collections
-R=json.load(open('E:/Kessen/k1proj/work/a5_census.json'))
+R=json.load(open('F:/Kessen/k1proj/work/a5_census.json'))
 print('files',len(R),'total bytes',sum(r['size'] for r in R.values()))
 def key(r):
     s=r['seq_distinct']

@@ -1,8 +1,8 @@
 import importlib.util, os, collections, struct
-T = r"E:\Kessen\k1proj"
+T = r"F:\Kessen\k1proj"
 spec = importlib.util.spec_from_file_location("k1jt", os.path.join(T, "tools", "k1_jumptables.py"))
 jt = importlib.util.module_from_spec(spec); spec.loader.exec_module(jt)
-img = jt.Img(r"E:\Kessen\work\k1\files\SLUS_200.98")
+img = jt.Img(r"F:\Kessen\work\k1\files\SLUS_200.98")
 cnt = collections.Counter()
 for p in range(0x200000, 0x39F37C, 4):
     w = img.word(p)

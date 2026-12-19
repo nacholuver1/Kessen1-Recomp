@@ -2,7 +2,7 @@
 import sys,bisect
 sys.path.insert(0,'.')
 from k1lib import *
-e=Elf(K1); fs=fstarts(e,toml_names(r'E:/Kessen/work/cmp/an/k1_analyzer.toml'))
+e=Elf(K1); fs=fstarts(e,toml_names(r'F:/Kessen/work/cmp/an/k1_analyzer.toml'))
 tg=[int(a,16) for a in sys.argv[1:]]
 for v in range(TEXT0,TEXT1,4):
     w=e.w(v)

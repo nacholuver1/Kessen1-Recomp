@@ -1,5 +1,5 @@
 import csv, re, collections, sys
-PATH = r"E:\Kessen\k1proj\analysis\kessen1_ghidra.merged.csv"
+PATH = r"F:\Kessen\k1proj\analysis\kessen1_ghidra.merged.csv"
 rows = list(csv.DictReader(open(PATH, newline='', encoding='utf-8', errors='replace')))
 print("data rows:", len(rows))
 def cat(n):

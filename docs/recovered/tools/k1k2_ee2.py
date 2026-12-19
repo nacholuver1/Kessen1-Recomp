@@ -1,6 +1,6 @@
 import sys,csv,collections,hashlib
 import numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_ee import *
 w1,va1=k1(); (wb,vab),(wa,vaa),ovl=k2()
 f1=funcs(w1,va1); fb=funcs(wb,vab); fa=funcs(wa,vaa)

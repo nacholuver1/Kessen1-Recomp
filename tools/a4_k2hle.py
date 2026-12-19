@@ -36,4 +36,4 @@ for lib,(f,sig) in SRC.items():
         elif m.group(2): cases.add(int(m.group(2)))
     res[lib]={'ordinals':sorted(cases),'default':default,'src':f}
     print(f'{lib:8s} {len(cases):3d} default={default!r}  {sorted(cases)}')
-json.dump(res,open('E:/Kessen/k1proj/work/a4_k2_hle_ordinals.json','w'),indent=1)
+json.dump(res,open('F:/Kessen/k1proj/work/a4_k2_hle_ordinals.json','w'),indent=1)

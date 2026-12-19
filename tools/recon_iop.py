@@ -1,5 +1,5 @@
 import os, re, struct, collections
-W = r"E:\Kessen\work\k1\files"
+W = r"F:\Kessen\work\k1\files"
 ELF = open(W+r"\SLUS_200.98","rb").read()
 elf_lower = ELF.lower()
 rows = []

@@ -1,5 +1,5 @@
 import re,sys
-paths={'K1':'E:/Kessen/work/k1/files/SLUS_200.98','K2':'D:/Kessen II/game/disc/SLUS_202.75','K2app':'D:/Kessen II/game/overlays/001_app.bin'}
+paths={'K1':'F:/Kessen/work/k1/files/SLUS_200.98','K2':'D:/Kessen II/game/disc/SLUS_202.75','K2app':'D:/Kessen II/game/overlays/001_app.bin'}
 for t,p in paths.items():
     d=open(p,'rb').read()
     print('==',t,len(d))

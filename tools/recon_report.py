@@ -1,12 +1,12 @@
 """Writes docs\\stage-a-reconciliation.md from the recon_ outputs (items 1-5). Read-only on game data."""
 import json, importlib.util, os, collections, struct
-T = r"E:\Kessen\k1proj"
+T = r"F:\Kessen\k1proj"
 D = json.load(open(os.path.join(T, 'work', 'recon_dataword.json')))
 U = D['unresolved']
 # strict block-start check (A1 wording: after jr/j/b + delay slot, or a stack prologue)
 spec = importlib.util.spec_from_file_location("k1jt", os.path.join(T, "tools", "k1_jumptables.py"))
 jt = importlib.util.module_from_spec(spec); spec.loader.exec_module(jt)
-img = jt.Img(r"E:\Kessen\work\k1\files\SLUS_200.98")
+img = jt.Img(r"F:\Kessen\work\k1\files\SLUS_200.98")
 def strict(t):
     p2, p1 = img.word(t - 8), img.word(t - 4)
     if p2 is None or p1 is None: return False
@@ -24,7 +24,7 @@ for i, o in enumerate(U, 1):
 TABLE = "\n".join(rows)
 doc = f"""# Kessen I Stage A reconciliation (bookkeeping, static only)
 
-Date 2026-12-15. Read-only on game data and on D:\\Kessen II; nothing launched; `E:\\Kessen\\k1proj\\app` and `generated` not touched. Scripts: `tools\\recon_*.py` (each runs with `python -I`). Raw outputs: `work\\recon_dataword.json` (local, game-derived).
+Date 2026-12-15. Read-only on game data and on D:\\Kessen II; nothing launched; `F:\\Kessen\\k1proj\\app` and `generated` not touched. Scripts: `tools\\recon_*.py` (each runs with `python -I`). Raw outputs: `work\\recon_dataword.json` (local, game-derived).
 
 ## Summary (10 lines)
 1. IOP modules: the "14" in the plan counts IOPRP16.IMG (an IOP image, a container), so the plan's 14 + 2 is 13 IRX + the image + 2 drivers; Stage A's "13 + 2" leaves out the image. 10 modules are loaded by the ELF, 5 are not named in it, the image is loaded as the reset image.
@@ -39,7 +39,7 @@ Date 2026-12-15. Read-only on game data and on D:\\Kessen II; nothing launched; 
 10. Correction list for earlier reports: A3 line "222 of 243" and "223/244" note; A1 "none is a block start" wording; A4 KESSOUND "59". No other file was edited.
 
 ## 1. IOP module inventory
-Files: `E:\\Kessen\\work\\k1\\files\\MODULES\\` (14 entries) and the two root drivers (`KESSOUND.IRX`, `KOEIADS.IRX`). ELF check: `tools\\recon_iop.py` (names in SLUS_200.98).
+Files: `F:\\Kessen\\work\\k1\\files\\MODULES\\` (14 entries) and the two root drivers (`KESSOUND.IRX`, `KOEIADS.IRX`). ELF check: `tools\\recon_iop.py` (names in SLUS_200.98).
 
 | Group | Files | Loaded by ELF | Not named in ELF |
 |---|---|---|---|

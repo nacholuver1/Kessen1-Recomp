@@ -1,6 +1,6 @@
 """CHECK3 support: callers of Add/Remove/Enable Intc/Dmac stubs, VIF i-bit scan (rough). Read-only."""
 import struct,collections
-e=open(r'E:\Kessen\work\k1\files\SLUS_200.98','rb').read()
+e=open(r'F:\Kessen\work\k1\files\SLUS_200.98','rb').read()
 T0=0x200000;T1=0x200000+0x19f37c
 N=(T1-T0)//4
 W=[struct.unpack_from('<I',e,0x1000+i*4)[0] for i in range(N)]

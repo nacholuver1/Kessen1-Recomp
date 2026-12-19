@@ -51,4 +51,4 @@ res=[score(lo,hi,f'seg{i}') for i,(lo,hi) in enumerate(segs)]
 for tag,(cl,ch),o in res:
     print(tag,hex(cl),hex(ch))
     for x in o: print('  ',x)
-json.dump(res,open('E:/Kessen/k1proj/work/cal1_boundary.json','w'),indent=1,default=list)
+json.dump(res,open('F:/Kessen/k1proj/work/cal1_boundary.json','w'),indent=1,default=list)

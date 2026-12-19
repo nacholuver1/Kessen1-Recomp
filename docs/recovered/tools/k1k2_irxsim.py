@@ -1,8 +1,8 @@
 import sys,struct,glob,os
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_lib import norm
 from k1k2_irx2 import text_of
-K1='E:/Kessen/work/k1/files'; K2='D:/Kessen II/game/disc'
+K1='F:/Kessen/work/k1/files'; K2='D:/Kessen II/game/disc'
 def words(p):
     d=open(p,'rb').read(); off,sz,*_=text_of(d)['.text']
     return [struct.unpack_from('<I',d,off+i)[0] for i in range(0,sz-3,4)]

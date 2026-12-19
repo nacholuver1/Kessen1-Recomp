@@ -1,5 +1,5 @@
 import struct, sys
-d = open(r"E:\Kessen\work\k1\files\SLUS_200.98","rb").read()
+d = open(r"F:\Kessen\work\k1\files\SLUS_200.98","rb").read()
 print("size", len(d), "entry", hex(struct.unpack_from('<I', d, 0x18)[0]), "flags", hex(struct.unpack_from('<I', d, 0x24)[0]))
 phoff, = struct.unpack_from('<I', d, 0x1c); phes, phn = struct.unpack_from('<HH', d, 0x2a)
 shoff, = struct.unpack_from('<I', d, 0x20); shes, shn, shstr = struct.unpack_from('<HHH', d, 0x2e)

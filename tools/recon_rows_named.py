@@ -1,5 +1,5 @@
 import csv, re, collections
-ROOT = r"E:\Kessen\k1proj"
+ROOT = r"F:\Kessen\k1proj"
 rows = list(csv.DictReader(open(ROOT+r"\analysis\kessen1_ghidra.merged.csv", newline='', encoding='utf-8', errors='replace')))
 pref = ('FUN_','entry_','caseD_','gap_','ptr_','thunk','case_','xref_','default')
 named = [r for r in rows if not r['Name'].startswith(pref)]

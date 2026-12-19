@@ -2,7 +2,7 @@
 import sys,os,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import k1s_code as C
-ISO=r'E:\Kessen\Kessen (USA).iso'; T=32; ML=2
+ISO=r'F:\Kessen\Kessen (USA).iso'; T=32; ML=2
 def runs(m,minlen):
     r=[];i=0
     while i<len(m):

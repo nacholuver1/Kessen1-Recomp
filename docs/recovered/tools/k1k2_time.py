@@ -1,6 +1,6 @@
 import sys,struct,collections,re
 import numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_lib import *
 SYS={2:'SetGsCrt',0x10:'AddIntcHandler',0x11:'RemoveIntcHandler',0x12:'AddDmacHandler',0x14:'EnableIntc',0x15:'DisableIntc',0x16:'EnableDmac',0x18:'SetAlarm',0x20:'CreateThread',0x22:'StartThread',0x3c:'SetupThread',0x3d:'?3d',0x40:'CreateSema',0x42:'SignalSema',0x43:'iSignalSema',0x44:'WaitSema',0x45:'PollSema',0x47:'iPollSema',0x4:'Exit',0x64:'FlushCache',0x71:'GsGetIMR',0x72:'GsPutIMR',0x73:'SetVSyncFlag',0x74:'SetSyscall',0x7b:'?7b',0x30:'SetEventFlag?',0x2a:'?2a',0x29:'?29',0x2f:'GetThreadId?',0x32:'WakeupThread?',0x33:'iWakeupThread?',0x38:'SleepThread?'}
 def analyse(label,w,va0,textend):
@@ -51,7 +51,7 @@ def intc_handlers(w,va0,named,ints=(2,3)):
             res.append((va0+i*4,a0))
     return res
 if __name__=='__main__':
-    d1,s1=load_elf('E:/Kessen/work/k1/files/SLUS_200.98'); va,off,fs,ms,fl=s1[0]; n=0x19f37c//4
+    d1,s1=load_elf('F:/Kessen/work/k1/files/SLUS_200.98'); va,off,fs,ms,fl=s1[0]; n=0x19f37c//4
     w1=np.frombuffer(d1[off:off+n*4],dtype='<u4'); 
     d2,s2=load_elf('D:/Kessen II/game/disc/SLUS_202.75'); va2,off2,fs2,ms2,fl2=s2[0]
     w2=np.frombuffer(d2[off2:off2+0x14c580//4*4],dtype='<u4')

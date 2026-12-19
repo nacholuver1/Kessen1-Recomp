@@ -1,7 +1,7 @@
 """Build the K1 import/export matrix and K2-interpreter coverage. Reads ../work/a4_modules.json and ../work/a4_k2_hle_ordinals.json.
 Resolution order follows K2 IopEmulator::dispatchImport: HLE library ordinal handler -> loaded physical IRX export (major-version match) -> Missing."""
 import json,collections
-M=json.load(open('E:/Kessen/k1proj/work/a4_modules.json')); H=json.load(open('E:/Kessen/k1proj/work/a4_k2_hle_ordinals.json'))
+M=json.load(open('F:/Kessen/k1proj/work/a4_modules.json')); H=json.load(open('F:/Kessen/k1proj/work/a4_k2_hle_ordinals.json'))
 HLE_FALLTHRU={'sysmem','loadcore','intrman','ioman','vblank','timrman','dmacman','stdio','heaplib','cdvdman'}   # on false -> imports.resolve
 HLE_NOFALL={'thbase','thsemap','thevent','sifcmd','sifman','sysclib'}   # false -> Missing (sifman default accepts all)
 ALIAS={'threadman':'thbase'}
@@ -44,7 +44,7 @@ for m in LOADED2:
     for e in M['K2'][m]['exports']: EX2.setdefault(e['lib'].lower(),[]).append((m,int(e['ver'],16),e['nfunc']))
 run(LOADED2,'K2-control',EX2,'K2')
 run(LOADED,'loaded'); run(IMG,'img-HLE-builtin'); run(NOTLOADED,'not-loaded-by-ELF')
-json.dump(rows,open('E:/Kessen/k1proj/work/a4_matrix_rows.json','w'))
+json.dump(rows,open('F:/Kessen/k1proj/work/a4_matrix_rows.json','w'))
 print('module / status counts')
 for k,v in sorted(summary.items()): print(k,v)
 print('MISSING list (loaded + K2 control only)')

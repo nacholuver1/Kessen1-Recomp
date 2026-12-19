@@ -1,6 +1,6 @@
 """CHECK1 part C: K1 ELF - syscalls, FlushCache neighbourhood, pointers/jump targets vs bss. Read-only."""
 import struct,sys,collections
-P=r'E:\Kessen\work\k1\files\SLUS_200.98'
+P=r'F:\Kessen\work\k1\files\SLUS_200.98'
 e=open(P,'rb').read()
 phoff=struct.unpack_from('<I',e,0x1c)[0]; phn=struct.unpack_from('<H',e,0x2c)[0]
 segs=[struct.unpack_from('<8I',e,phoff+i*32) for i in range(phn)]

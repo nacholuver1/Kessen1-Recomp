@@ -1,5 +1,5 @@
 import sys,collections,numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_lib import *
 from k1k2_ee import funcs
 from k1k2_time import analyse,consts_hits,intc_handlers
@@ -23,7 +23,7 @@ def go(lab,w,va0):
     for f in fns:
         cs=callers[f]; print('    callers of',hex(f),'n=%d'%len(cs),[hex(x) for x in cs[:8]],' enclosing:',sorted({hex(enc(x)[0]) for x in cs})[:8])
     for a,c in intc_handlers(w,va0,named): print('  AddIntcHandler site %#x cause %s'%(a,c))
-d1,s1=load_elf('E:/Kessen/work/k1/files/SLUS_200.98'); va,off,fs,ms,fl=s1[0]
+d1,s1=load_elf('F:/Kessen/work/k1/files/SLUS_200.98'); va,off,fs,ms,fl=s1[0]
 w1=np.frombuffer(d1[off:off+0x19f37c//4*4],dtype='<u4')
 d2,s2=load_elf('D:/Kessen II/game/disc/SLUS_202.75'); va2,off2,fs2,ms2,fl2=s2[0]
 w2=np.frombuffer(d2[off2:off2+0x14c580//4*4],dtype='<u4')

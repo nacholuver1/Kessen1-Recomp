@@ -5,7 +5,7 @@ sys.path.insert(0, r'D:\Tools\spimdisasm')
 import rabbitizer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from a4_irx import romdir
-IMG = r'E:/Kessen/work/k1/files/MODULES/IOPRP16.IMG'
+IMG = r'F:/Kessen/work/k1/files/MODULES/IOPRP16.IMG'
 mods = romdir(open(IMG, 'rb').read())
 d = mods['CDVDMAN']
 phoff, = struct.unpack_from('<I', d, 0x1c); phes, phn = struct.unpack_from('<HH', d, 0x2a)

@@ -1,11 +1,11 @@
 """Reconcile KESSOUND (and KOEIADS) import counts from the raw import tables. Read-only.
 Categories are mutually exclusive, in K2 dispatch order: HLE handler, else export of a loaded module, else unhandled."""
 import importlib.util, json, collections, os
-T = r"E:\Kessen\k1proj\tools"
+T = r"F:\Kessen\k1proj\tools"
 spec = importlib.util.spec_from_file_location("a4_irx", os.path.join(T, "a4_irx.py"))
 a4 = importlib.util.module_from_spec(spec); spec.loader.exec_module(a4)
-W = r"E:\Kessen\work\k1\files"
-H = json.load(open(r"E:\Kessen\k1proj\work\a4_k2_hle_ordinals.json"))
+W = r"F:\Kessen\work\k1\files"
+H = json.load(open(r"F:\Kessen\k1proj\work\a4_k2_hle_ordinals.json"))
 ALIAS = {'threadman': 'thbase'}
 HLE_FALLTHRU = {'sysmem','loadcore','intrman','ioman','vblank','timrman','dmacman','stdio','heaplib','cdvdman'}
 HLE_NOFALL = {'thbase','thsemap','thevent','sifcmd','sifman','sysclib'}

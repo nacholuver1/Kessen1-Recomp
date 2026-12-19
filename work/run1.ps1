@@ -9,14 +9,14 @@ public class Win {
 }
 "@
 [Win]::SetProcessDPIAware() | Out-Null
-$root = 'E:\Kessen\k1proj'
+$root = 'F:\Kessen\k1proj'
 $run = "$root\work\run1"
 New-Item -ItemType Directory -Force "$run", "$run\cwd", "$run\shots" | Out-Null
 $exe = "$root\out\k1\Release\kessen1.exe"
 $env:K1_B0_LOG = 'all'
 $env:PS2X_MISSING_TARGET_DIALOG = '0'
 $env:PS2X_PERF_LOG = '1'
-$args1 = "--iso `"E:\Kessen\Kessen (USA).iso`" --elf `"$root\game\SLUS_200.98`" --seconds 118 --gs cpu --spu2 toolkit"
+$args1 = "--iso `"F:\Kessen\Kessen (USA).iso`" --elf `"$root\game\SLUS_200.98`" --seconds 118 --gs cpu --spu2 toolkit"
 $t0 = Get-Date
 "start $($t0.ToString('o'))" | Out-File "$run\times.txt"
 $p = Start-Process -FilePath $exe -ArgumentList $args1 -WorkingDirectory "$run\cwd" -RedirectStandardOutput "$run\stdout.log" -RedirectStandardError "$run\stderr.log" -PassThru

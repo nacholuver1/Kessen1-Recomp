@@ -1,7 +1,7 @@
 # EE code similarity K1 vs K2 on normalized instruction streams (read-only, local only)
 import sys,struct,glob,csv,collections,hashlib
 import numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_lib import load_elf
 def norm_arr(w,mode):
     op=w>>26
@@ -28,7 +28,7 @@ def starts_of(w,va0):
 def funcs(w,va0):
     s=starts_of(w,va0); s.append(len(w)); return [(s[i],s[i+1]) for i in range(len(s)-1)]
 def k1():
-    d,segs=load_elf('E:/Kessen/work/k1/files/SLUS_200.98')
+    d,segs=load_elf('F:/Kessen/work/k1/files/SLUS_200.98')
     va,off,fs,ms,fl=segs[0]; n=0x19f37c//4
     return np.frombuffer(d[off:off+n*4],dtype='<u4').copy(),va
 def k2():

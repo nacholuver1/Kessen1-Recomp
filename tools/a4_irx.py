@@ -72,8 +72,8 @@ def collect(tag,root,extra):
             if b[:4]==b'\x7fELF': x=parse_irx(b); x['from']=os.path.basename(img); mods[os.path.basename(img)+':'+n]=x
     return mods
 if __name__=='__main__':
-    out={'K1':collect('K1','E:/Kessen/work/k1/files',[]),'K2':collect('K2','D:/Kessen II/game/disc',[])}
-    json.dump(out,open('E:/Kessen/k1proj/work/a4_modules.json','w'),indent=1)
+    out={'K1':collect('K1','F:/Kessen/work/k1/files',[]),'K2':collect('K2','D:/Kessen II/game/disc',[])}
+    json.dump(out,open('F:/Kessen/k1proj/work/a4_modules.json','w'),indent=1)
     for t in out:
         for k,v in out[t].items():
             print(t,k,v.get('modname'),v.get('modver'),'EXP',[(e['lib'],e['ver'],e['nfunc']) for e in v['exports']],'IMP',[(i['lib'],i['ver'],len(i['ords'])) for i in v['imports']])

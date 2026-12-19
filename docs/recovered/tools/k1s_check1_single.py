@@ -12,5 +12,5 @@ def go(iso,skip,label):
             m=(c[:,0]>=2)&(c[:,1]>=2); tot+=len(s)
             if m.sum(): print(f'{label} {p}: {m.sum()}/{len(s)} windows at',[hex(int(i)*4096) for i in np.nonzero(m)[0][:6]])
     print(label,'windows scanned',tot)
-go(r'E:\Kessen\Kessen (USA).iso',lambda p: p.startswith('MODULES') or p.endswith('.IRX') or p=='SLUS_200.98','K1')
+go(r'F:\Kessen\Kessen (USA).iso',lambda p: p.startswith('MODULES') or p.endswith('.IRX') or p=='SLUS_200.98','K1')
 go(r'D:\Kessen II\game\Kessen II (USA).iso',lambda p: not p.endswith('ANS') and not p.endswith('CNS'),'K2ctl')

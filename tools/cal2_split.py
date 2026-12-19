@@ -1,6 +1,6 @@
 """Calibration (ii): rerun the K1->K2 5-gram near-match with SDK/engine split at several boundaries; list engine-side functions with coverage >= 0.5."""
 import sys,numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_ee import *
 w1,va1=k1(); (wb,vab),(wa,vaa),ovl=k2()
 f1=funcs(w1,va1); n1=norm_arr(w1,'reg'); G=5

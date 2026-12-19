@@ -1,5 +1,5 @@
 import sys,struct,hashlib,re,os,glob,difflib,zlib
-K1='E:/Kessen/work/k1/files'; K2='D:/Kessen II/game/disc'
+K1='F:/Kessen/work/k1/files'; K2='D:/Kessen II/game/disc'
 def files(root):
     out={}
     for p in glob.glob(root+'/*.IRX')+glob.glob(root+'/MODULES/*.IRX'):

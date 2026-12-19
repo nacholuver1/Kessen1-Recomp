@@ -1,6 +1,6 @@
 import sys,struct,glob,hashlib,collections
 import numpy as np
-sys.path.insert(0,'E:/Kessen/work/tools')
+sys.path.insert(0,'F:/Kessen/work/tools')
 from k1k2_lib import *
 def scan(buf,label):
     w=np.frombuffer(buf[:len(buf)//4*4],dtype='<u4')
@@ -22,7 +22,7 @@ def run(label,files):
         for o,num,imm,nl,nu,h,blk in scan(b,nm): res.append((nm,o,num,imm,nl,nu,h,blk))
     return res
 if __name__=='__main__':
-    d1=open('E:/Kessen/work/k1/files/SLUS_200.98','rb').read()
+    d1=open('F:/Kessen/work/k1/files/SLUS_200.98','rb').read()
     r1=run('K1',[('K1elf',d1)])
     print('K1 MPG candidates in ELF:',len(r1))
     for x in r1: print('  ',x[0],hex(x[1]),'num',x[2],'imm',hex(x[3]),'nopL',x[4],'nopU',x[5],x[6])
@@ -35,7 +35,7 @@ if __name__=='__main__':
     # instruction-level similarity: K1 programs vs K2 candidate programs
     k1blocks=[x[7] for x in r1]
     # also K1 vudata progs
-    d,segs=load_elf('E:/Kessen/work/k1/files/SLUS_200.98')
+    d,segs=load_elf('F:/Kessen/work/k1/files/SLUS_200.98')
     for s,e in [(0x454af0,0x4552f0),(0x4552f8,0x455458),(0x455460,0x455c20),(0x39f398,0x39fb98),(0x39fba0,0x39ff70)]:
         k1blocks.append(np.frombuffer(mem_bytes(d,segs,s,e),dtype='<u4'))
     def g(blk,n=4): 
