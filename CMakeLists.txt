@@ -30,7 +30,7 @@ add_subdirectory(external/PS2Recomp)
 set(K1_VERSION_STRING "${PROJECT_VERSION}")
 
 add_executable(kessen1
-    app/main.cpp app/k1_overrides.cpp app/k1_instrument.cpp app/k1_stubs.cpp
+    app/main.cpp app/k1_overrides.cpp app/k1_instrument.cpp app/k1_stubs.cpp app/k1_tripwire.cpp app/k1_wtrap.cpp
     app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/mouse_pad.cpp
     app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp

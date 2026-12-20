@@ -10,16 +10,33 @@
 #include "wide2d.h"
 
 #include "frame_stats.h"
+#include "k1_tripwire.h"
+#include "k1_wtrap.h"
+#include "settings.h"
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ee_scheduler.h"
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 namespace kessen2
 {
@@ -99,6 +116,349 @@ namespace
         writeGuestU32(rdram, seedAddr, lcgSkip(readGuestU32(rdram, seedAddr), passes));
     }
 
+    // Model tripwire (K1_TRIPWIRE=1, off by default; app/k1_tripwire.h, plan B7gk). Writes <exe dir>/tripwire/: the log
+    // and, for the first 3 trips, the RAM and scratchpad (game data: local only).
+    struct TripwireState
+    {
+        std::mutex mutex;
+        k1trip::Tripwire wire;
+        std::ofstream log;
+        std::filesystem::path dir;
+        std::chrono::steady_clock::time_point lastAlive{};
+        double worstScanMs = 0.0;
+        uint32_t lastRead[3] = {}; // dest, sector, sectors
+        int dumps = 0;
+        uint64_t reads = 0;
+    };
+    std::unique_ptr<TripwireState> g_trip; // set once at install, before the guest runs
+
+    // Write trap (K1_WRITETRAP=1 with the tripwire; app/k1_wtrap.h, plan B7go). The pc is the main guest thread's.
+    bool g_trapWanted = false;
+    std::atomic<bool> g_trapOn{false};
+    std::atomic<const R5900Context *> g_mainCtx{nullptr};
+    std::atomic<DWORD> g_mainThread{0}; // pc and ra are only taken for a write by this thread
+    const uint8_t *g_trapRam = nullptr;
+    PS2Runtime *g_trapRuntime = nullptr;
+    constexpr uint32_t kStaleWord = 0x0088C638u; // held the bad destination at every trip so far
+
+    void trapCapture(k1trap::Record &r)
+    {
+        const R5900Context *main = g_mainCtx.load();
+        if (main && GetCurrentThreadId() == g_mainThread.load())
+        {
+            r.pc = main->pc;
+            r.ra = getRegU32(main, 31);
+        }
+        std::memcpy(&r.word, g_trapRam + kStaleWord, sizeof(r.word));
+    }
+
+    // Streaming destinations: sceCdStRead can sleep and fill its buffer later, after a frame has protected it
+    // again, so these stay writable for the rest of the session once seen.
+    std::mutex g_streamLock;
+    std::vector<std::pair<uint32_t, uint32_t>> g_streamBuffers; // guest address, bytes
+
+    // "module+offset", and for the game DLL the guest function whose host code starts nearest below.
+    std::string describeHost(uint64_t host)
+    {
+        static std::vector<std::pair<uint64_t, uint32_t>> functions; // host start -> guest address
+        if (functions.empty())
+        {
+            for (uint32_t a = 0x00100000u; a < 0x00400000u; a += 4)
+                if (g_trapRuntime->hasFunction(a))
+                    functions.emplace_back(reinterpret_cast<uint64_t>(g_trapRuntime->lookupFunction(a)), a);
+            std::sort(functions.begin(), functions.end());
+        }
+        HMODULE module = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(host), &module))
+            GetModuleFileNameA(module, name, sizeof(name));
+        const char *base = std::strrchr(name, '\\');
+        std::ostringstream o;
+        o << (base ? base + 1 : name) << "+" << std::hex << (module ? host - reinterpret_cast<uint64_t>(module) : host);
+        if (std::strstr(name, "k1_game"))
+        {
+            const auto it = std::upper_bound(functions.begin(), functions.end(), std::make_pair(host, UINT32_MAX));
+            if (it != functions.begin())
+                o << "(guest " << std::prev(it)->second << "+host " << host - std::prev(it)->first << ")";
+        }
+        return o.str();
+    }
+
+    // After the tripwire's check: report the trapped writes, then protect what is watched now.
+    void trapFrame(uint8_t *rdram, PS2Runtime *runtime)
+    {
+        const auto ranges = g_trip->wire.watchedRanges();
+        static uint32_t live_writes = 0, elsewhere = 0;
+        for (const k1trap::Record &r : k1trap::drain())
+        {
+            const bool live = std::any_of(ranges.begin(), ranges.end(),
+                                          [&](const auto &m) { return r.address >= m.first && r.address < m.second; });
+            if (!live) // memory of a freed model being reused is normal
+            {
+                ++elsewhere;
+                continue;
+            }
+            if (++live_writes > 1000) // counted, no longer printed
+                continue;
+            g_trip->log << "found at vsync " << runtime->eeScheduler().currentVSyncTick() << " WRITE " << std::hex << r.address
+                        << " guest pc " << r.pc << " ra " << r.ra << " word88C638 " << r.word << " stack";
+            for (int i = 0; i < r.frames; ++i)
+                g_trip->log << " " << describeHost(r.stack[i]);
+            g_trip->log << std::dec << std::endl;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(g_streamLock);
+            k1trap::arm(ranges, g_streamBuffers);
+        }
+        static std::chrono::steady_clock::time_point last{};
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last >= std::chrono::seconds(30))
+        {
+            last = now;
+            g_trip->log << "write trap: pages " << k1trap::armedPages() << ", live writes " << live_writes << ", other writes "
+                        << elsewhere << ", dropped " << k1trap::dropped() << std::endl;
+        }
+    }
+
+    void tripReport(uint8_t *rdram, PS2Runtime *runtime, const std::vector<std::string> &messages)
+    {
+        for (const std::string &m : messages)
+        {
+            const uint64_t vsync = runtime->eeScheduler().currentVSyncTick();
+            g_trip->log << "vsync " << vsync << " " << m << " | last disc read: dest " << std::hex << g_trip->lastRead[0]
+                        << " sector " << g_trip->lastRead[1] << std::dec << " count " << g_trip->lastRead[2] << std::endl;
+            std::cout << "[tripwire] vsync " << vsync << " " << m << std::endl;
+        }
+        if (messages.empty() || g_trip->dumps >= 3) // one snapshot per batch, unique across runs
+            return;
+        const std::string stem = "trip_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+        const auto save = [&](const char *ext, const uint8_t *data, size_t size)
+        {
+            std::ofstream f(g_trip->dir / (stem + ext), std::ios::binary);
+            f.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
+            f.close();
+            return !f.fail();
+        };
+        const bool ram = save(".ram", rdram, PS2_RAM_SIZE);
+        const bool spr = save(".spr", runtime->memory().getScratchpad(), PS2_SCRATCHPAD_SIZE);
+        if (ram && spr)
+        {
+            ++g_trip->dumps;
+            g_trip->log << "snapshot " << stem << std::endl;
+        }
+        else
+            g_trip->log << "snapshot " << stem << " FAILED to write" << std::endl;
+    }
+
+    // Once a frame, when the main loop's wait ends.
+    void tripwireFrame(uint8_t *rdram, PS2Runtime *runtime)
+    {
+        std::lock_guard<std::mutex> lock(g_trip->mutex);
+        const auto start = std::chrono::steady_clock::now();
+        const std::vector<std::string> messages = g_trip->wire.check(rdram);
+        const auto end = std::chrono::steady_clock::now();
+        g_trip->worstScanMs = std::max(g_trip->worstScanMs, std::chrono::duration<double, std::milli>(end - start).count());
+        tripReport(rdram, runtime, messages);
+        if (g_trapWanted && !g_trapOn)
+        {
+            g_trapRam = rdram;
+            g_trapRuntime = runtime;
+            g_trapOn = k1trap::install(rdram, PS2_RAM_SIZE, trapCapture);
+            g_trip->log << "write trap armed=" << g_trapOn << std::endl;
+            std::cout << "[tripwire] write trap armed=" << g_trapOn << std::endl;
+            g_trapWanted = g_trapOn;
+        }
+        if (g_trapOn)
+            trapFrame(rdram, runtime);
+        if (end - g_trip->lastAlive >= std::chrono::seconds(30))
+        {
+            g_trip->lastAlive = end;
+            g_trip->log << "vsync " << runtime->eeScheduler().currentVSyncTick() << " alive: watched models "
+                        << g_trip->wire.watchedModels() << " (" << g_trip->wire.watchedBytes() << " bytes), unwatched "
+                        << g_trip->wire.unwatchedModels() << ", disc reads " << g_trip->reads << ", worst scan " << g_trip->worstScanMs << " ms" << std::endl;
+        }
+    }
+
+    // sceCdRead(sector, sectors, dest): every model load goes through it (callers 0x20C2E0 only, both dispatched).
+    constexpr uint32_t kCdRead = 0x37C330u;
+    PS2Runtime::RecompiledFunction g_cdRead = nullptr;
+
+    void cdReadHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kCdRead)
+        {
+            const uint32_t sector = getRegU32(ctx, 4), sectors = getRegU32(ctx, 5), dest = getRegU32(ctx, 6);
+            std::lock_guard<std::mutex> lock(g_trip->mutex);
+            g_trip->lastRead[0] = dest;
+            g_trip->lastRead[1] = sector;
+            g_trip->lastRead[2] = sectors;
+            ++g_trip->reads;
+            if (g_trapOn && sectors <= PS2_RAM_SIZE / 2048u) // a kernel write into a protected page fails silently
+                k1trap::release(dest & (PS2_RAM_SIZE - 1u), sectors * 2048u);
+            tripReport(rdram, runtime, g_trip->wire.noteRead(rdram, dest, sectors));
+        }
+        g_cdRead(rdram, ctx, runtime);
+    }
+
+    // The other functions that let the host fill guest memory: a kernel write into a protected page fails without a
+    // fault. Each opens its destination first (the chain read has a list of them: open everything until next frame).
+    struct IoHook
+    {
+        uint32_t address;
+        PS2Runtime::RecompiledFunction original = nullptr;
+    };
+    IoHook g_mcRead{0x37E340u}, g_sceRead{0x39E210u}, g_read{0x39B020u}, g_stRead{0x37DB28u}, g_chainRead{0x37C058u};
+
+    void openFor(R5900Context *ctx, uint32_t address, uint32_t bufferReg, uint32_t sizeReg, uint32_t unit)
+    {
+        if (ctx->pc != address || !g_trapOn)
+            return;
+        const uint64_t bytes = static_cast<uint64_t>(getRegU32(ctx, sizeReg)) * unit;
+        if (bytes <= PS2_RAM_SIZE)
+            k1trap::release(getRegU32(ctx, bufferReg) & (PS2_RAM_SIZE - 1u), static_cast<uint32_t>(bytes));
+    }
+
+    void mcReadHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        openFor(ctx, g_mcRead.address, 5, 6, 1);
+        g_mcRead.original(rdram, ctx, runtime);
+    }
+    void sceReadHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        openFor(ctx, g_sceRead.address, 5, 6, 1);
+        g_sceRead.original(rdram, ctx, runtime);
+    }
+    void readHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        openFor(ctx, g_read.address, 5, 6, 1);
+        g_read.original(rdram, ctx, runtime);
+    }
+    void stReadHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == g_stRead.address)
+        {
+            const uint64_t bytes = static_cast<uint64_t>(getRegU32(ctx, 4)) * 2048u;
+            const uint32_t at = getRegU32(ctx, 5) & (PS2_RAM_SIZE - 1u);
+            if (bytes != 0 && bytes <= PS2_RAM_SIZE)
+            {
+                const std::lock_guard<std::mutex> lock(g_streamLock);
+                const std::pair<uint32_t, uint32_t> buffer{at, static_cast<uint32_t>(bytes)};
+                if (std::find(g_streamBuffers.begin(), g_streamBuffers.end(), buffer) == g_streamBuffers.end())
+                    g_streamBuffers.push_back(buffer);
+            }
+        }
+        openFor(ctx, g_stRead.address, 5, 4, 2048);
+        g_stRead.original(rdram, ctx, runtime);
+    }
+    void chainReadHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == g_chainRead.address && g_trapOn)
+            k1trap::arm({});
+        g_chainRead.original(rdram, ctx, runtime);
+    }
+
+    // False if any of them could not be hooked: then the trap stays off.
+    bool hookIo(PS2Runtime &runtime)
+    {
+        const std::pair<IoHook *, PS2Runtime::RecompiledFunction> hooks[] = {{&g_mcRead, mcReadHook},
+                                                                            {&g_sceRead, sceReadHook},
+                                                                            {&g_read, readHook},
+                                                                            {&g_stRead, stReadHook},
+                                                                            {&g_chainRead, chainReadHook}};
+        bool all = true;
+        for (const auto &[hook, with] : hooks)
+        {
+            hook->original = runtime.hasFunction(hook->address) ? runtime.lookupFunction(hook->address) : nullptr;
+            all = hook->original && runtime.replaceFunction(hook->address, with) && all;
+        }
+        return all;
+    }
+
+    // Movie setup calls (plan B7gv): the runtime used to write another game's libmpeg statics at these addresses.
+    // Count the calls and check the bytes stay as they were.
+    IoHook g_mpegCreate{0x380E70u}, g_mpegReset{0x381228u}, g_mpegClear{0x381268u};
+
+    void checkStatics(IoHook &hook, const char *name, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc != hook.address)
+            return hook.original(rdram, ctx, runtime);
+        static constexpr std::pair<uint32_t, uint32_t> areas[] = {{0x1717BCu, 4u}, {0x171800u, 36u}, {0x171904u, 4u}};
+        uint8_t before[44], after[44];
+        const auto copy = [rdram](uint8_t *to)
+        {
+            for (const auto &[address, bytes] : areas)
+            {
+                std::memcpy(to, rdram + address, bytes);
+                to += bytes;
+            }
+        };
+        copy(before);
+        hook.original(rdram, ctx, runtime);
+        copy(after);
+        static std::atomic<uint32_t> calls{0}, changed{0};
+        const uint32_t n = ++calls;
+        const bool differs = std::memcmp(before, after, sizeof(before)) != 0;
+        if (differs)
+            ++changed;
+        g_trip->log << "movie call " << n << ": " << name << ", statics " << (differs ? "CHANGED" : "unchanged")
+                    << " (changed so far " << changed << ")" << std::endl;
+    }
+    void mpegCreateHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        checkStatics(g_mpegCreate, "create", rdram, ctx, runtime);
+    }
+    void mpegResetHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        checkStatics(g_mpegReset, "reset", rdram, ctx, runtime);
+    }
+    void mpegClearHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        checkStatics(g_mpegClear, "clearRefBuff", rdram, ctx, runtime);
+    }
+
+    void hookMovieCalls(PS2Runtime &runtime)
+    {
+        const std::pair<IoHook *, PS2Runtime::RecompiledFunction> hooks[] = {
+            {&g_mpegCreate, mpegCreateHook}, {&g_mpegReset, mpegResetHook}, {&g_mpegClear, mpegClearHook}};
+        for (const auto &[hook, with] : hooks)
+        {
+            hook->original = runtime.hasFunction(hook->address) ? runtime.lookupFunction(hook->address) : nullptr;
+            const bool ok = hook->original && runtime.replaceFunction(hook->address, with);
+            g_trip->log << "movie hook " << std::hex << hook->address << std::dec << "=" << ok << std::endl;
+        }
+    }
+
+    void installTripwire(PS2Runtime &runtime)
+    {
+        const char *v = std::getenv("K1_TRIPWIRE");
+        if (!v || std::strcmp(v, "1") != 0 || g_trip)
+            return;
+        auto state = std::make_unique<TripwireState>();
+        state->dir = kessen2::exeDir() / "tripwire";
+        std::error_code ec;
+        std::filesystem::create_directories(state->dir, ec);
+        state->log.open(state->dir / "tripwire.log", std::ios::app);
+        if (!state->log)
+        {
+            std::cout << "[tripwire] cannot write its log: not armed" << std::endl;
+            return;
+        }
+        g_trip = std::move(state);
+        const char *trap = std::getenv("K1_WRITETRAP");
+        g_trapWanted = trap && std::strcmp(trap, "1") == 0;
+        g_cdRead = runtime.hasFunction(kCdRead) ? runtime.lookupFunction(kCdRead) : nullptr;
+        const bool hooked = g_cdRead && runtime.replaceFunction(kCdRead, cdReadHook);
+        g_trip->log << "armed: disc-read hook=" << hooked << std::endl;
+        std::cout << "[tripwire] armed: disc-read hook=" << hooked << std::endl;
+        hookMovieCalls(runtime);
+        if (g_trapWanted)
+        {
+            g_trapWanted = hooked && hookIo(runtime);
+            g_trip->log << "write trap: other read hooks=" << g_trapWanted << std::endl;
+        }
+    }
+
     void frameBusyGetter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t returnAddress = getRegU32(ctx, 31);
@@ -130,6 +490,10 @@ namespace
                     advanceSpinRng(rdram, getRegU32(ctx, 28), static_cast<uint64_t>(ns / kSpinNsPerPass));
                 }
                 kessen2::frameStatsRelease();
+                g_mainCtx = ctx;
+                g_mainThread = GetCurrentThreadId();
+                if (g_trip)
+                    tripwireFrame(rdram, runtime);
             }
         }
         setReturnU32(ctx, busy);
@@ -231,6 +595,7 @@ namespace
                      "(frame gate and pad words are candidates only)"
                   << std::endl;
         kessen2::k1InstrumentInstall();
+        installTripwire(runtime);
     }
 }
 

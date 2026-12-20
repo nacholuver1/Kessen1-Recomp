@@ -1,0 +1,52 @@
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+@@ -2162,23 +2162,10 @@
+ 
+     void sceMpegClearRefBuff(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        (void)ctx;
++        // The host decoder owns the reference pictures. This used to read another game's libmpeg statics at fixed
++        // addresses as pointers and zero what they pointed to; in Kessen those addresses hold model data.
++        (void)rdram;
+         (void)runtime;
+-        static const uint32_t kRefGlobalAddrs[] = {
+-            0x171800u, 0x17180Cu, 0x171818u, 0x171804u, 0x171810u, 0x17181Cu};
+-        for (uint32_t addr : kRefGlobalAddrs)
+-        {
+-            uint8_t *p = getMemPtr(rdram, addr);
+-            if (!p)
+-                continue;
+-            uint32_t ptr = *reinterpret_cast<uint32_t *>(p);
+-            if (ptr != 0u)
+-            {
+-                uint8_t *q = getMemPtr(rdram, ptr + 0x28u);
+-                if (q)
+-                    *reinterpret_cast<uint32_t *>(q) = 0u;
+-            }
+-        }
+         setReturnU32(ctx, 1u);
+     }
+ 
+@@ -2283,14 +2270,6 @@
+         mpegGuestWrite32(rdram, uVar3 + 0x80, 0xFFFFFFFFu);
+         mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
+         mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
+-
+-        mpegGuestWrite32(rdram, 0x1717BCu, param_1);
+-
+-        static const uint32_t s_refValues[] = {
+-            0x171A50u, 0x171C58u, 0x171CC0u, 0x171D28u, 0x171D90u,
+-            0x171AB8u, 0x171B20u, 0x171B88u, 0x171BF0u};
+-        for (unsigned i = 0; i < 9u; ++i)
+-            mpegGuestWrite32(rdram, 0x171800u + i * 4u, s_refValues[i]);
+ 
+         uint32_t setDynamicRet = a1_init;
+         if (uint8_t *p = getMemPtr(rdram, puVar4 + 8))
+@@ -3108,7 +3087,6 @@
+         mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
+         mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
+         mpegGuestWrite32(rdram, inner + 0xAC, 0u);
+-        mpegGuestWrite32(rdram, 0x171904u, 0u);
+     }
+ 
+     void sceMpegResetDefaultPtsGap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
