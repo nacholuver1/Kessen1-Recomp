@@ -511,7 +511,7 @@
         }
       ],
       "defaults": {
-        "wide_2d": "off"
+        "wide_2d": "on"
       }
     },
     {
