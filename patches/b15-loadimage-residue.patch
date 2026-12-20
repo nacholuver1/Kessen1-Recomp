@@ -1,0 +1,32 @@
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -4,6 +4,8 @@
+ #include <cstdlib>
+ #include <atomic>
+ #include <cstdio>
++#include <cstring>
++#include <vector>
+ #include "runtime/gs/ps2_gs_common.h"
+ #include "runtime/gs/ps2_gs_psmct16.h"
+ #include "runtime/ee_scheduler.h"
+@@ -689,6 +691,12 @@
+         uint32_t dsax = static_cast<uint32_t>(img.x);
+         uint32_t dsay = static_cast<uint32_t>(img.y);
+ 
++        // The packet below is only a vehicle for the GIF DMA. Put guest memory back after the transfer: a real
++        // upload copies nothing, and the leftover (up to 256 KB) once overwrote data the runtime kept there.
++        // The transfer copies the packet before processPendingTransfers returns.
++        static thread_local std::vector<uint8_t> saved;
++        saved.assign(pkt, pkt + static_cast<size_t>(totalQwc) * 16u);
++
+         // Full messy
+         uint64_t *q = reinterpret_cast<uint64_t *>(pkt);
+         q[0] = makeGiftagAplusD(4u);
+@@ -730,6 +738,7 @@
+         mem.writeIORegister(GIF_CHANNEL + 0x20u, totalQwc & 0xFFFFu);
+         mem.writeIORegister(GIF_CHANNEL + 0x00u, CHCR_STR_MODE0);
+         mem.processPendingTransfers();
++        std::memcpy(pkt, saved.data(), saved.size());
+         runtime->guestFree(pktAddr);
+ 
+         setReturnS32(ctx, 0);

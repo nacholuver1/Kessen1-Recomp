@@ -1424,19 +1424,34 @@ index db179eb..9a2d94d 100644
      }
  
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
-index ed04852..02cf111 100644
+index ed04852..43374b1 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,10 @@
  #include "GS.h"
  #include "ps2_log.h"
  #include <cstdlib>
 +#include <atomic>
 +#include <cstdio>
++#include <cstring>
++#include <vector>
  #include "runtime/gs/ps2_gs_common.h"
  #include "runtime/gs/ps2_gs_psmct16.h"
  #include "runtime/ee_scheduler.h"
-@@ -706,6 +708,20 @@ namespace ps2_stubs
+@@ -687,6 +691,12 @@ namespace ps2_stubs
+         uint32_t dsax = static_cast<uint32_t>(img.x);
+         uint32_t dsay = static_cast<uint32_t>(img.y);
+ 
++        // The packet below is only a vehicle for the GIF DMA. Put guest memory back after the transfer: a real
++        // upload copies nothing, and the leftover (up to 256 KB) once overwrote data the runtime kept there.
++        // The transfer copies the packet before processPendingTransfers returns.
++        static thread_local std::vector<uint8_t> saved;
++        saved.assign(pkt, pkt + static_cast<size_t>(totalQwc) * 16u);
++
+         // Full messy
+         uint64_t *q = reinterpret_cast<uint64_t *>(pkt);
+         q[0] = makeGiftagAplusD(4u);
+@@ -706,6 +716,20 @@ namespace ps2_stubs
          q[11] = 0ULL;
  
          std::memcpy(pkt + headerQwc * 16u, src, totalImageBytes);
@@ -1457,6 +1472,14 @@ index ed04852..02cf111 100644
  
          constexpr uint32_t GIF_CHANNEL = 0x1000A000;
          constexpr uint32_t CHCR_STR_MODE0 = 0x101u;
+@@ -714,6 +738,7 @@ namespace ps2_stubs
+         mem.writeIORegister(GIF_CHANNEL + 0x20u, totalQwc & 0xFFFFu);
+         mem.writeIORegister(GIF_CHANNEL + 0x00u, CHCR_STR_MODE0);
+         mem.processPendingTransfers();
++        std::memcpy(pkt, saved.data(), saved.size());
+         runtime->guestFree(pktAddr);
+ 
+         setReturnS32(ctx, 0);
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
 index de2889e..f7e2f0c 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
