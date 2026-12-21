@@ -5,6 +5,12 @@
 // The picture: Real-ESRGAN x4 halved to 2x, mixed with a plain 2x enlargement, the original's own grain put back, then
 // back-projection (the shrunk-back copy equals the original, so colours and alpha do not drift).
 constexpr const char *kBattleRecipe = "2: colours without alpha; x4plus halved; ground and horses 0.65 ai + 0.35 bicubic, armour ai; + 0.7 bicubic detail (gauss 2); back-projection to the original, 2x";
+// Later groups (kind 3 and up) have a recipe line each in the done mark, so one group can be (re)built without redoing the others.
+constexpr const char *kSceneryRecipe = "k3 1: scenery atlases; clear texels filled from neighbours before the network; x4plus halved 0.85 ai + 0.15 bicubic + 0.7 bicubic detail; back-projection; 2x";
+constexpr const char *kSkyRecipe = "k4 1: real skies 1024x256; x4plus halved 0.65 ai + 0.35 bicubic + 0.7 bicubic detail; back-projection; 2x";
+constexpr const char *kMenuRecipe = "k5 1: menu / HUD / title cards / letters / family trees; x4plus halved 0.3 ai + 0.7 bicubic + 0.7 bicubic detail; back-projection; 2x";
+constexpr const char *kMapRecipe = "k6 1: campaign maps 512x512; x4plus halved 0.65 ai + 0.35 bicubic + 0.7 bicubic detail; back-projection; 2x";
+const char *kindRecipe(int kind) { return kind == 3 ? kSceneryRecipe : kind == 4 ? kSkyRecipe : kind == 5 ? kMenuRecipe : kind == 6 ? kMapRecipe : nullptr; } // kinds 0-2 use kBattleRecipe (line 1 of the mark)
 constexpr int kBattlePad = 16, kBattleChunk = 16;
 constexpr unsigned kBattleChunkTimeoutMs = 5 * 60 * 1000;
 
@@ -18,8 +24,48 @@ std::string battleName(const HdBattleEntry &e) // as the renderer names it: 8-bi
     while ((1 << th) < e.height) ++th;
     char buf[64];
     std::snprintf(buf, sizeof buf, "%llx-%llx-%08x", static_cast<unsigned long long>(e.texHash), static_cast<unsigned long long>(e.paletteHash),
-                  unsigned(0x13 | (tw << 6) | (th << 10)));
+                  unsigned((e.psm ? e.psm : 0x13) | (tw << 6) | (th << 10)));
     return buf;
+}
+
+// Which kinds the done mark (as it stands now) vouches for. Files are checked separately.
+std::set<int> battleMarkKinds()
+{
+    std::set<int> k;
+    std::ifstream f(battleMarker());
+    std::string line;
+    bool first = true;
+    while (std::getline(f, line))
+    {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (first)
+        {
+            if (line == kBattleRecipe)
+                k.insert({0, 1, 2});
+            first = false;
+            continue;
+        }
+        for (int kind = 3; kind < 16; ++kind)
+            if (kindRecipe(kind) && line == kindRecipe(kind))
+                k.insert(kind);
+    }
+    return k;
+}
+bool battleKindPresent(int kind)
+{
+    for (size_t i = 0; i < kHdBattleCount; ++i)
+        if (kHdBattleList[i].kind == kind)
+            return true;
+    return false;
+}
+bool battleKindFiles(int kind)
+{
+    for (size_t i = 0; i < kHdBattleCount; ++i)
+        if (kHdBattleList[i].kind == kind &&
+            !pngComplete(battleDir() / fs::path(battleName(kHdBattleList[i]) + ".png"), int(kHdBattleList[i].width) * 2, int(kHdBattleList[i].height) * 2))
+            return false;
+    return true;
 }
 
 Img gaussBlur(const Img &s, double sigma)
@@ -138,6 +184,13 @@ int battleBuild(const fs::path &iso)
     hd_disc::Options opt;
     if (!hd_disc::scanDisc(iso, opt, textures, summary, error))
         return fail("Could not read the pictures from the disc image (is it the right disc?): " + error);
+    std::set<int> keepKinds; // kinds the old mark vouches for and whose files are all there: left as they are
+    {
+        const std::set<int> marked = battleMarkKinds();
+        for (int kind : marked)
+            if (battleKindPresent(kind) && battleKindFiles(kind))
+                keepKinds.insert(kind);
+    }
     std::map<std::string, int> wanted; // name -> row
     for (size_t i = 0; i < kHdBattleCount; ++i)
         wanted.emplace(battleName(kHdBattleList[i]), int(i));
@@ -151,10 +204,12 @@ int battleBuild(const fs::path &iso)
         const auto take = [&](const std::string &name, const std::vector<uint32_t> &palette)
         {
             const auto it = wanted.find(name);
-            if (it == wanted.end() || !found.insert(name).second)
+            if (it == wanted.end())
                 return;
             const HdBattleEntry &e = kHdBattleList[it->second];
-            if (t.width != e.width || t.height != e.height)
+            if (t.width != e.width || t.height != e.height || !found.insert(name).second)
+                return;
+            if (keepKinds.count(e.kind))
                 return;
             BattleName n;
             n.name = name;
@@ -167,6 +222,10 @@ int battleBuild(const fs::path &iso)
                     flat.d[i * 3 + k] = float(n.src[i * 4 + k]);
                     key[i * 3 + k] = char(n.src[i * 4 + k]);
                 }
+            key += char(e.kind); // the recipe depends on the kind: equal colours of different kinds are different jobs
+            if (e.kind >= 3)     // so does the clear-texel fill: equal colours under another mask are another job
+                for (size_t i = 0; i < size_t(t.width) * t.height; ++i)
+                    key += char(n.src[i * 4 + 3] > 0);
             const auto [slot, added] = byPixels.emplace(std::move(key), jobs.size());
             if (added)
             {
@@ -185,6 +244,17 @@ int battleBuild(const fs::path &iso)
 
     textures = {};
     byPixels.clear();
+    // Scenery and later groups: the colour key's clear texels hold arbitrary colours; give them their neighbours' so the network
+    // sees no dark halo. A texel counts as clear only when it is clear in every one of the picture's names.
+    for (BattleJob &j : jobs)
+        if (j.kind >= 3)
+        {
+            std::vector<uint8_t> known(size_t(j.w) * j.h, 0);
+            for (const BattleName &n : j.names)
+                for (size_t i = 0; i < known.size(); ++i)
+                    known[i] |= n.src[i * 4 + 3] > 0;
+            dilateInto(j.flat, known);
+        }
 
     progress(0.02, "Getting the AI upscaler"); // before anything is removed: without the tool the old pack stays
     std::string why;
@@ -195,7 +265,7 @@ int battleBuild(const fs::path &iso)
     if (!removedFile(battleMarker()))
         return fail("Could not remove the old done mark: close the game and try again.");
     for (const auto &w : wanted)
-        if (!removedFile(battleDir() / fs::path(w.first + ".png")))
+        if (!keepKinds.count(kHdBattleList[w.second].kind) && !removedFile(battleDir() / fs::path(w.first + ".png")))
             return fail("Could not replace the old battle textures: close the game and try again.");
 
     const fs::path base = hdPicturesDir();
@@ -259,7 +329,7 @@ int battleBuild(const fs::path &iso)
                     for (int k = 0; k < 3; ++k)
                         big.at(x, y, k) = full.at(x + kBattlePad * 4, y + kBattlePad * 4, k);
             const Img ai = boxDown(big, 2), bic = bicubicUp(j.flat, w2, h2), low = gaussBlur(bic, 2.0);
-            const float mix = j.kind == 2 ? 1.0f : 0.65f;
+            const float mix = j.kind == 2 ? 1.0f : j.kind == 3 ? 0.85f : j.kind == 5 ? 0.3f : 0.65f;
             Img out2(w2, h2, 3);
             for (size_t i = 0; i < out2.d.size(); ++i)
                 out2.d[i] = std::clamp(mix * ai.d[i] + (1.0f - mix) * bic.d[i] + 0.7f * (bic.d[i] - low.d[i]), 0.0f, 255.0f);
@@ -277,22 +347,31 @@ int battleBuild(const fs::path &iso)
     }
     std::printf("[hd-textures] pictures %zu, files %zu, worst mean change %.3f, least grain kept %.3f, worst ground edge/inside %.3f\n",
                 jobs.size(), files, stats.worstMean, stats.worstGrain, stats.worstSeam);
-    const std::string mark = std::string(kBattleRecipe) + "\n";
+    std::string mark = std::string(kBattleRecipe) + "\n";
+    for (int kind = 3; kind < 16; ++kind)
+        if (kindRecipe(kind) && battleKindPresent(kind))
+            mark += std::string(kindRecipe(kind)) + "\n";
     if (g_stop)
         return fail("Stopped.");
+    for (int kind = 0; kind < 16; ++kind)
+        if (battleKindPresent(kind) && !battleKindFiles(kind))
+            return fail("Some battle textures were not made (a picture on the disc did not match the list): no done mark written.");
     if (!writeBytes(battleMarker(), mark.data(), mark.size()))
         return fail("Could not write the done mark: run the step again.");
+    if (g_stop)
+    {
+        removedFile(battleMarker());
+        return fail("Stopped.");
+    }
     progress(1.0, "Done: " + std::to_string(jobs.size()) + " battle textures");
     return 0;
 }
 
 bool battleBuilt()
 {
-    if (readLine(battleMarker()) != kBattleRecipe)
-        return false;
-    for (size_t i = 0; i < kHdBattleCount; ++i)
-        if (!pngComplete(battleDir() / fs::path(battleName(kHdBattleList[i]) + ".png"), int(kHdBattleList[i].width) * 2,
-                         int(kHdBattleList[i].height) * 2))
+    const std::set<int> marked = battleMarkKinds();
+    for (int kind = 0; kind < 16; ++kind)
+        if (battleKindPresent(kind) && (!marked.count(kind) || !battleKindFiles(kind)))
             return false;
     return true;
 }
