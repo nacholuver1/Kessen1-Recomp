@@ -6,6 +6,7 @@
 // only the edges change.
 #include "hd_pictures.h"
 #include "hd_pictures_list.h"
+#include "hd_battle_list.h"
 #include "hd_disc.h"
 #include "portable_fetch.h"
 #include "settings.h"
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <random>
 #include <set>
@@ -915,7 +917,7 @@ namespace kessen2
         // ---- launcher job ----
         std::atomic<bool> g_killed{false}; // the launcher ended the step by force (Stop or time limit): the done mark must not survive it
         HANDLE g_childJob = nullptr; // the running step and everything it starts (owned by the watcher thread)
-        std::atomic<bool> g_running{false}, g_failed{false};
+        std::atomic<bool> g_running{false}, g_failed{false}, g_jobTextures{false};
         std::atomic<double> g_progress{0.0};
         std::string g_message;
         fs::path g_iso;
@@ -982,6 +984,8 @@ namespace kessen2
             g_stop = true; // Ctrl+C or a closing console: the step stops at its next check and leaves no marker
             return TRUE;
         }
+
+#include "hd_battle.inl"
     }
 
     fs::path hdPicturesDir() { return exeDir() / "textures" / "SLUS-20098"; }
@@ -1027,6 +1031,10 @@ namespace kessen2
         return true;
     }
     void hdPicturesReleasePlay() { g_playLock.reset(); }
+
+    int hdBattleBuild(const fs::path &iso) { return battleBuild(iso); }
+    bool hdBattleBuilt() { return battleBuilt(); }
+    bool hdPicturesJobIsTextures() { return g_jobTextures; }
 
     bool hdPicturesBuilt(const std::string &method) { return !method.empty() && hdPicturesBuiltMethod() == method; }
 
@@ -1232,6 +1240,7 @@ namespace kessen2
     {
         if (g_running)
             return;
+        g_jobTextures = method == "textures"; // before any failure below: its message belongs to that row
         std::wstring self(MAX_PATH, L'\0');
         for (;;)
         {
@@ -1250,7 +1259,9 @@ namespace kessen2
             self.resize(self.size() * 2);
         }
         const std::wstring cmdMethod = method == "plain" ? L"plain" : L"ai";
-        const std::wstring cmd = L"\"" + self + L"\" --build-hd-pictures --hd-pictures " + cmdMethod + L" --iso " + q(g_iso);
+        const bool textures = method == "textures";
+        const std::wstring step = textures ? std::wstring(L"--build-hd-textures") : L"--build-hd-pictures --hd-pictures " + cmdMethod;
+        const std::wstring cmd = L"\"" + self + L"\" " + step + L" --iso " + q(g_iso);
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
         HANDLE readRaw = nullptr, writeRaw = nullptr;
         const auto failed = [](const char *why)

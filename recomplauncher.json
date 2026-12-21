@@ -62,6 +62,15 @@
           "ai"
         ],
         "default": false
+      },
+      {
+        "id": "hd_textures",
+        "label": "Battle textures (sharper)",
+        "note": "Makes 2x copies of the battlefield ground, horses and armour from your disc (a few minutes, about 500 MB, needs a Vulkan graphics card). Then set Battle Textures to Sharper.",
+        "args": [
+          "--build-hd-textures"
+        ],
+        "default": false
       }
     ]
   },
@@ -703,6 +712,29 @@
       ],
       "defaults": {
         "battle_hud": "original"
+      }
+    },
+    {
+      "id": "hd_textures",
+      "label": "Battle Textures",
+      "group": "Display",
+      "help": "Sharper battlefield ground, horses and armour, at 2x, made on this PC from your disc (the Battle textures build step, or the launcher's Battle Textures row). Off shows the original pictures. Without a finished set the originals are drawn. Command line: --build-hd-textures.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "hd_textures": "off"
+          }
+        },
+        {
+          "label": "Sharper",
+          "set": {
+            "hd_textures": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "hd_textures": "off"
       }
     },
     {

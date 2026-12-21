@@ -27,6 +27,13 @@ namespace kessen2
 {
     namespace
     {
+        int g_hdBattleKnown = -1; // hdBattleBuilt() looks at ~800 files: asked once, again after a job
+        bool hdBattleBuiltCached()
+        {
+            if (g_hdBattleKnown < 0)
+                g_hdBattleKnown = hdBattleBuilt() ? 1 : 0;
+            return g_hdBattleKnown == 1;
+        }
         std::string g_hdRequested; // the HD Pictures mode the running build was started for (Reset Settings during it must stand)
         // palette, from the game's title cards and campaign map
         const Color kGold{226, 184, 104, 255};      // titles, borders, arrows
@@ -180,7 +187,7 @@ namespace kessen2
         std::filesystem::path cardFolder() { return g_cardFolder.empty() ? exeDir() / "game" / "disc" / "mc0" : g_cardFolder; }
 
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kDiag, kVolume, kKeyboard, kController, kMouseRow,
-                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows,
+                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kHdTextures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows,
                        kHdMovies, /* hidden: after kMainRows, so no row is shown (release decision 2026-12-17); code kept for later */
                        kSoundEngine /* hidden too: the PCSX2 engine is silent in Kessen I (2026-12-19) */ };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gDithering, gBack, kGfxRows };
@@ -366,6 +373,7 @@ namespace kessen2
             case kButtonIcons: return "Button Icons";
             case kBattleHud: return "Battle HUD Words";
             case kHdPictures: return "HD Pictures";
+            case kHdTextures: return "Battle Textures";
             case kHdMovies: return "HD Movies (experimental)";
             case kCardBackup: return "Memory Card Backup";
             case kImportSave: return "Import Save";
@@ -404,8 +412,14 @@ namespace kessen2
             case kRumble: return s.rumble ? "On" : "Off";
             case kButtonIcons: return s.buttonIcons == "auto" ? "Auto (by controller)" : s.buttonIcons == "playstation" ? "PlayStation" : s.buttonIcons == "xbox" ? "Xbox" : "Original";
             case kBattleHud: return s.battleHud == "sharp" ? "Sharp" : "Original";
+            case kHdTextures:
+                if (hdPicturesJobRunning() && hdPicturesJobIsTextures())
+                    return "Making " + std::to_string(int(hdPicturesJobProgress() * 100.0)) + "%";
+                if (!s.hdTextures)
+                    return "Off";
+                return std::string("Sharper") + (hdBattleBuiltCached() ? "" : ": Enter makes them");
             case kHdPictures:
-                if (hdPicturesJobRunning())
+                if (hdPicturesJobRunning() && !hdPicturesJobIsTextures())
                     return "Making " + std::to_string(int(hdPicturesJobProgress() * 100.0)) + "%";
                 if (s.hdPictures == "off")
                     return "Off";
@@ -450,14 +464,24 @@ namespace kessen2
             case kRumble: return "Controller vibration (Xbox-style controllers).";
             case kButtonIcons: return "Redraws the D-pad, face buttons and L1/R1/L2/R2 pictures sharper. Original: as the game draws them. Auto picks Xbox or PlayStation by your controller.";
             case kBattleHud: return "Rounds the steps and corners of the battle screen's words and digits (Troops, Special, Information, Left, Unit, Gone, Time, formation names, numbers). Same look, same places. Original: as the game draws them.";
+            case kHdTextures:
+                if (hdPicturesJobIsTextures() && (hdPicturesJobRunning() || (hdPicturesJobFailed() && !hdPicturesJobMessage().empty())))
+                {
+                    static std::string m;
+                    m = hdPicturesJobMessage() + (hdPicturesJobRunning() ? ". Enter stops (nothing is used until it is finished)." : "");
+                    return m.c_str();
+                }
+                if (s.hdTextures && !hdBattleBuiltCached())
+                    return "Press Enter to make them from your disc (a few minutes, about 500 MB; downloads a 45 MB AI tool once if it is not there). Until then the originals are drawn.";
+                return "Sharper battlefield ground, horses and armour (2x, made on this PC from your disc). Horses gain most; close-up grass looks much the same. Off: the original pictures.";
             case kHdPictures:
-                if (hdPicturesJobRunning())
+                if (hdPicturesJobRunning() && !hdPicturesJobIsTextures())
                 {
                     static std::string m;
                     m = hdPicturesJobMessage() + ". Enter stops (nothing is used until it is finished).";
                     return m.c_str();
                 }
-                if (hdPicturesJobFailed() && !hdPicturesJobMessage().empty())
+                if (hdPicturesJobFailed() && !hdPicturesJobIsTextures() && !hdPicturesJobMessage().empty())
                 {
                     static std::string m;
                     m = hdPicturesJobMessage();
@@ -547,11 +571,27 @@ namespace kessen2
                 break;
             }
             case kBattleHud: s.battleHud = s.battleHud == "sharp" ? "original" : "sharp"; break;
+            case kHdTextures:
+            {
+                if (hdPicturesJobRunning())
+                {
+                    if (enter && hdPicturesJobIsTextures())
+                        hdPicturesJobStop();
+                    return 0;
+                }
+                if (enter && s.hdTextures && !hdBattleBuiltCached())
+                {
+                    hdPicturesJobStart("textures");
+                    return 0;
+                }
+                s.hdTextures = !s.hdTextures;
+                break;
+            }
             case kHdPictures:
             {
                 if (hdPicturesJobRunning())
                 {
-                    if (enter)
+                    if (enter && !hdPicturesJobIsTextures())
                         hdPicturesJobStop();
                     return 0;
                 }
@@ -876,7 +916,9 @@ namespace kessen2
             {
                 static bool hdWas = false;
                 const bool hdNow = hdPicturesJobRunning();
-                if (hdWas && !hdNow && !hdPicturesJobFailed())
+                if (hdWas && !hdNow)
+                    g_hdBattleKnown = -1; // look at the files again
+                if (hdWas && !hdNow && !hdPicturesJobFailed() && !hdPicturesJobIsTextures())
                 {
                     const std::string built = hdPicturesBuiltMethod();
                     // Only while the row still holds what was asked for: Reset Settings (or a change of the row) during the build stands.

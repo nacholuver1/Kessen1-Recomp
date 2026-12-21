@@ -33,6 +33,12 @@ namespace kessen2
     bool hdPicturesHoldForPlay(std::string &why);
     void hdPicturesReleasePlay();
 
+    // Battle textures (setting hd_textures, hd_battle.inl): 2x ground, horse and armour pictures in replacements\battle.
+    // Same progress lines, lock and launcher job (job method "textures"). 0 = done, 1 = failed.
+    int hdBattleBuild(const std::filesystem::path &iso);
+    bool hdBattleBuilt();
+    bool hdPicturesJobIsTextures(); // the running or last job is the battle textures one
+
     // The launcher runs the step as a child process of this exe.
     void hdPicturesSetIso(const std::filesystem::path &iso);
     void hdPicturesJobStart(const std::string &method);

@@ -340,6 +340,18 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "SCAN FAILED: %s\n", error.c_str());
         return 1;
     }
+    if (const char *lp = std::getenv("K1_HD_DISC_LIST")) // one line per picture: offset width height psm name duplicateOf alternates
+        if (FILE *lf = std::fopen(lp, "w"))
+        {
+            for (const auto &t : tex)
+            {
+                std::fprintf(lf, "%llu %d %d %d %s %d", (unsigned long long)t.containerOffset, t.width, t.height, t.psm, t.name.empty() ? "-" : t.name.c_str(), t.duplicateOf);
+                for (const auto &alt : t.alternates)
+                    std::fprintf(lf, " %s", alt.name.c_str());
+                std::fprintf(lf, "\n");
+            }
+            std::fclose(lf);
+        }
     std::printf("rule: %s ta0=%u ta1=%u aem=%d\n", opt.rule.mode == PaletteRule::K2 ? "k2" : opt.rule.mode == PaletteRule::Texa ? "texa" : "auto", opt.rule.ta0, opt.rule.ta1, opt.rule.aem);
     std::printf("scan: %.2f s, %.1f MB read, %zu containers, %zu named, %zu distinct names, %zu distinct texture hashes, %zu not nameable\n",
                 sum.seconds, sum.bytesRead / 1048576.0, sum.containers, sum.named, sum.distinctNames, sum.distinctTexHashes, sum.notNameable);

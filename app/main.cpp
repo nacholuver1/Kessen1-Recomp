@@ -107,6 +107,7 @@ namespace
         bool testHdJobStop = false;        // --test-hd-job-stop: test of the launcher's stop path
         bool checkHdPictures = false;      // --check-hd-pictures: print whether a complete HD pictures pack is present (the game's own check), then exit
         bool buildHdPictures = false;      // --build-hd-pictures: make the HD pictures pack from the disc, then exit
+        bool buildHdTextures = false;      // --build-hd-textures: make the battle textures from the disc, then exit
         std::string hdMovies;              // --hd-movies on|off, for this run only
         bool hdMoviesFlag = false;         // --hd-movies given
         bool checkHdMovies = false;        // --check-hd-movies: print whether a complete HD movies pack is present, then exit
@@ -144,15 +145,20 @@ namespace
         // The variable is set outright (never "only if unset"): an inherited K2_GS_HD_TEXTURES=1 must not bypass Off or the done mark.
         // The pack lock first (held to exit while a pack is used), then the one check of the mark: the builder cannot change the pack in between.
         std::string hdLockWhy;
-        const bool hdLocked = s.hdPictures != "off" && kessen2::hdPicturesHoldForPlay(hdLockWhy);
-        if (s.hdPictures != "off" && !hdLocked)
-            std::cout << "[kessen1] hd_pictures = " << s.hdPictures << ": " << hdLockWhy << "; the originals are drawn" << std::endl;
-        const std::string hdBuilt = hdLocked ? kessen2::hdPicturesBuiltMethod() : std::string();
-        const bool hdOn = !hdBuilt.empty();
-        if (hdLocked && !hdOn)
+        const bool hdWanted = s.hdPictures != "off" || s.hdTextures;
+        const bool hdLocked = hdWanted && kessen2::hdPicturesHoldForPlay(hdLockWhy);
+        if (hdWanted && !hdLocked)
+            std::cout << "[kessen1] hd_pictures / hd_textures: " << hdLockWhy << "; the originals are drawn" << std::endl;
+        const bool hdOn = hdLocked && s.hdPictures != "off" && !kessen2::hdPicturesBuiltMethod().empty();
+        const bool texOn = hdLocked && s.hdTextures && kessen2::hdBattleBuilt();
+        if (hdLocked && !hdOn && !texOn)
             kessen2::hdPicturesReleasePlay();
-        _putenv_s("K2_GS_HD_TEXTURES", hdOn ? "1" : "0");
-        if (hdLocked && !hdOn)
+        _putenv_s("K2_GS_HD_TEXTURES", hdOn || texOn ? "1" : "0");
+        // Which parts of the replacement folder the renderer may load (patches/b16): menu pictures, replacements\\battle.
+        _putenv_s("K1_HD_PARTS", hdOn && texOn ? "menu,battle" : hdOn ? "menu" : texOn ? "battle" : "none");
+        if (hdLocked && s.hdTextures && !texOn)
+            std::cout << "[kessen1] hd_textures = on but no finished battle textures are in textures\\SLUS-20098: the originals are drawn (make them in the launcher or with --build-hd-textures)" << std::endl;
+        if (hdLocked && s.hdPictures != "off" && !hdOn)
             std::cout << "[kessen1] hd_pictures = " << s.hdPictures << " but no finished pack is in textures\\SLUS-20098: the originals are drawn (build it in the launcher or with --build-hd-pictures)" << std::endl;
         // HD Movies: the movie hook goes live only when the setting is on AND a complete pack is there AND the pack lock is held (shared,
         // to exit: the builder cannot change the pack under the game). Off: nothing is checked, opened or started.
@@ -181,7 +187,7 @@ namespace
         kessen2::setGsBattleHud(kessen2::battleHudMode(s)); // sharp words and digits: the same HUD sheet and hook as the icons
         std::cout << "[kessen1] player settings (" << kessen2::settingsPath().string() << "): internal resolution " << s.upscale
                   << "x, AA " << s.antiAliasing << ", aniso " << s.anisotropy << ", sharpening " << (s.sharpening ? "on" : "off")
-                  << ", fine depth " << (s.fineDepth ? "on" : "off") << ", dithering " << s.dithering << ", hd pictures " << s.hdPictures << (hdOn ? " (pack loaded)" : "") << ", hd movies " << (s.hdMovies ? (hdMoviesOn ? "on (pack loaded)" : "on (no pack: originals)") : "off") << ", aspect " << s.aspect << ", display " << int(s.display)
+                  << ", fine depth " << (s.fineDepth ? "on" : "off") << ", dithering " << s.dithering << ", hd pictures " << s.hdPictures << (hdOn ? " (pack loaded)" : "") << ", hd textures " << (s.hdTextures ? (texOn ? "on (loaded)" : "on (not made: originals)") : "off") << ", hd movies " << (s.hdMovies ? (hdMoviesOn ? "on (pack loaded)" : "on (no pack: originals)") : "off") << ", aspect " << s.aspect << ", display " << int(s.display)
                   << std::endl;
         if (s.diagnostics)
             setDefault("PS2X_PERF_LOG", "1");
@@ -350,6 +356,8 @@ namespace
                 opt.checkHdPictures = true;
             else if (a == "--build-hd-pictures")
                 opt.buildHdPictures = true;
+            else if (a == "--build-hd-textures")
+                opt.buildHdTextures = true;
             else if (a == "--prepare")
                 opt.prepare = true;
             else if (a == "--import-card")
@@ -452,7 +460,7 @@ namespace
                              "[--vu1 microvu|pcsx2interp|interp] [--gs pcsx2|cpu (default pcsx2)] [--spu2 toolkit|pcsx2] [--input SCRIPT] [--record FILE] [--replay FILE] "
                              "[--shots-dir <folder> [--shot-every N]] | [--launcher|--no-launcher] [--no-update-check] [--check-updates on|off] [--card-backup on|off] "
                              "[--button-icons auto|playstation|xbox|original] [--battle-hud original|sharp] [--dithering original|off] [--hd-pictures off|plain|ai|on] [--hd-movies off|on] | "
-                             "--build-hd-pictures [--hd-pictures plain|ai] [--iso <disc.iso>] | --build-hd-movies [--iso <disc.iso>] | --check-hd-movies | --prepare | "
+                             "--build-hd-pictures [--hd-pictures plain|ai] [--iso <disc.iso>] | --build-hd-textures [--iso <disc.iso>] | --build-hd-movies [--iso <disc.iso>] | --check-hd-movies | --prepare | "
                              "--find-disc | --import-card <card.ps2|save.psu> [--overwrite]\n";
                 return false;
             }
@@ -625,6 +633,28 @@ int main(int argc, char *argv[])
             return 2;
         }
         return kessen2::hdMoviesBuild(opt.iso);
+    }
+    if (opt.buildHdTextures)
+    {
+        if (!opt.isoGiven)
+        {
+            std::filesystem::path found;
+            std::string how;
+            std::vector<std::string> notes;
+            if (!kessen2::findDisc(kessen2::readRememberedIso(), found, how, notes))
+            {
+                std::cout << "The disc image was not found: give it with --iso <disc.iso>." << std::endl;
+                return 2;
+            }
+            opt.iso = found;
+        }
+        std::string why;
+        if (!std::filesystem::is_regular_file(opt.iso, ec) || !kessen2::checkUsDisc(opt.iso, why))
+        {
+            std::cout << "The disc image " << u8(opt.iso) << " cannot be used: " << (why.empty() ? std::string("not found") : why) << std::endl;
+            return 2;
+        }
+        return kessen2::hdBattleBuild(opt.iso);
     }
     if (opt.buildHdPictures || opt.prepare)
     {
