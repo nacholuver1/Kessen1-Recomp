@@ -1,6 +1,7 @@
 // In-game player features. Runs on the host window thread (playerFrame, playerWindowInit) and, for bindings and
 // rumble, on the game thread that reads the pad (raylib's input state is read the same way by the pad backend).
 #include "player.h"
+#include "screenshots.h"
 #include "fig_present.h"
 
 #include "gs_pcsx2.h"
@@ -47,11 +48,18 @@ namespace kessen2
         // The runtime presents a 640x448 frame into a box of the display aspect, centred (ps2_runtime.cpp).
         constexpr float kSrcHeight = 448.0f;
         float g_shownAspect = 0.0f;
+        // The box the runtime really presents in. Widening it waits kBoxDelayFrames presented frames after the 2D narrowing
+        // changes: the narrowing only affects pictures the game draws afterwards, and about 4 already-drawn (un-narrowed)
+        // pictures are still queued (measured, plan B7hr: 4 stretched frames at the title menu). Narrowing the box needs no wait.
+        float g_boxAspect = 0.0f;
+        bool g_boxPending = false;
+        uint64_t g_boxDue = 0;
+        constexpr uint64_t kBoxDelayFrames = 4;
 
         Rectangle pictureBox()
         {
             const float sw = float(GetScreenWidth()), sh = float(GetScreenHeight());
-            const float boxW = kSrcHeight * g_shownAspect;
+            const float boxW = kSrcHeight * g_boxAspect; // the box really presented (it trails g_shownAspect while a widen is pending)
             const float scale = std::min(sw / boxW, sh / kSrcHeight);
             const float w = boxW * scale, h = kSrcHeight * scale;
             return {(sw - w) * 0.5f, (sh - h) * 0.5f, w, h};
@@ -361,6 +369,7 @@ namespace kessen2
         g_active = true;
         g_aspect = aspect;
         g_shownAspect = aspect;
+        g_boxAspect = aspect;
         ps2SetDisplayAspect(aspect); // the runtime starts at the source frame's aspect (640:448); apply the chosen one from the first frame
         g_fps = activeSettings().fpsCounter;
         setInputMapper(mapInput);
@@ -418,9 +427,27 @@ namespace kessen2
             g_shownAspect = shown;
             g_shownCrop = crop;
             std::cout << "[kessen1] picture box " << shown << " (movie " << movie << ") at vsync " << vsync << std::endl;
-            ps2SetDisplayAspect(shown); // from the next presented frame
-            wide2d::setShownAspect(shown);
-            ps2SetDisplayCrop(crop);
+            wide2d::setShownAspect(shown); // the 2D layout follows at once (pictures drawn from now on)
+            kessen2::screenshotBurstTrigger();
+            if (shown > g_boxAspect)
+            {
+                g_boxPending = true; // wider box: wait for the queued old-layout pictures to go by
+                g_boxDue = g_frameNo + kBoxDelayFrames;
+            }
+            else
+            {
+                g_boxPending = false;
+                g_boxAspect = shown;
+                ps2SetDisplayAspect(shown); // from the next presented frame
+                ps2SetDisplayCrop(crop);
+            }
+        }
+        if (g_boxPending && g_frameNo >= g_boxDue)
+        {
+            g_boxPending = false;
+            g_boxAspect = g_shownAspect;
+            ps2SetDisplayAspect(g_boxAspect);
+            ps2SetDisplayCrop(g_shownCrop);
         }
         hdMoviesDraw(movie);
         // Test switch K1_AUDIO_LOG: when the sound runs dry, say when and how fast the game ran just before.
