@@ -34,6 +34,7 @@ executable, no assets, no generated game code.
    (`logs\kessen1.log`) when you report a problem. It starts with a block describing your PC, with no personal names.
 
 ## Known issues
+- Lossless Scaling mode (off by default) can hitch at the start of special moves in battle; the cause is not yet fixed.
 - The title menu may twitch for one picture when it first appears.
 - Flag banners and the intro stills are not in the HD texture set.
 - A slow opening movie was seen once while the PC was busy with another heavy program.

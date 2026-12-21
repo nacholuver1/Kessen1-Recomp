@@ -460,7 +460,7 @@ namespace kessen2
             case kSoundEngine: return "PCSX2 has the PS2's reverb and noise effects. Standard lacks them: try it if sound misbehaves.";
             case kMovies: return "4:3 shows the story movies whole with black bars; Zoom fills the screen's width (the movies' own letterbox bars are cut).";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
-            case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen.";
+            case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen. Experimental: the picture can hitch at the start of special moves.";
             case kVsync: return "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
             case kKeyboard: return "Choose the keys for each PS2 button and both sticks.";

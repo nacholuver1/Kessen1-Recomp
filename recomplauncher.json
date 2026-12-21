@@ -578,7 +578,7 @@
       "id": "present_new_only",
       "label": "Lossless Scaling mode",
       "group": "Display",
-      "help": "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen.",
+      "help": "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen. Experimental: the picture can hitch at the start of special moves.",
       "choices": [
         {
           "label": "Off",
