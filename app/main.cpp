@@ -191,6 +191,8 @@ namespace
                   << std::endl;
         if (s.diagnostics)
             setDefault("PS2X_PERF_LOG", "1");
+        if (s.presentNewOnly)
+            setDefault("PS2X_PRESENT_NEW_ONLY", "1"); // Lossless Scaling mode: the runtime presents only new pictures
     }
 
     void applyPlayerSettings(const std::string &runButtonIcons = std::string(), const std::string &runBattleHud = std::string(),

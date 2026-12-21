@@ -10,6 +10,8 @@ namespace kessen2
 {
     std::filesystem::path winExePath();
     void winOpenFolder(const std::filesystem::path &dir);   // in Explorer; created first if missing
+    int winGpuDedicatedMB();                                // the largest dedicated video memory of any graphics adapter, in MB (0 = unknown)
+    void winRequestClose();                                 // the game window closes as if its X was clicked (no-op if it is not in front)
     // Moves `from` over `to` in one step (MoveFileExW, replace existing): on failure `to` is left as it was.
     bool winReplaceFile(const std::filesystem::path &from, const std::filesystem::path &to);
     void winRumble(int pad, float smallMotor, float largeMotor);      // XInput pad 0-3, motors 0..1 (no-op without XInput)

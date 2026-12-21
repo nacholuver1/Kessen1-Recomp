@@ -103,6 +103,11 @@
       {
         "path": "{install}/Screenshots"
       }
+    ],
+    "shader_cache": [
+      {
+        "path": "{install}/cache"
+      }
     ]
   },
   "settings": [
@@ -567,6 +572,29 @@
       ],
       "defaults": {
         "vsync": "on"
+      }
+    },
+    {
+      "id": "present_new_only",
+      "label": "Lossless Scaling mode",
+      "group": "Display",
+      "help": "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "present_new_only": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "present_new_only": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "present_new_only": "off"
       }
     },
     {

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Kessen",
+  "project": "Kessen PC",
+  "system": "PS2",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "serial": "SLUS-20098"
+  },
+  "status": "playable",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "PS2Recomp",
+  "approach": "Static recompilation of the PS2 executable and its code overlays, with PCSX2's graphics code for drawing.",
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "maintainers": [
+    {
+      "name": "nacholuver1",
+      "link": "https://github.com/nacholuver1"
+    }
+  ]
+}

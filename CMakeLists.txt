@@ -37,7 +37,7 @@ add_executable(kessen1
     app/flip_counter.cpp app/timeline_log.cpp app/ee_sampler.cpp app/settings.cpp app/player.cpp app/win_platform.cpp
     app/frame_stats.cpp app/early_env.cpp app/game_code.cpp app/sysinfo.cpp app/cpu_check.cpp app/wide2d.cpp
     # Item 4, the player-facing wrapper: launcher, disc finder (+ boot ELF reader), save import, updater (+ its WinHTTP client).
-    app/launcher.cpp app/disc_finder.cpp app/boot_elf.cpp app/card_import.cpp app/updater.cpp app/portable_fetch.cpp
+    app/launcher.cpp app/disc_finder.cpp app/boot_elf.cpp app/card_import.cpp app/bug_report.cpp app/updater.cpp app/portable_fetch.cpp
     # Item 8a, HD Pictures: the disc texture scanner and the pack maker (xxhash for the scanner from PCSX2's tree, only for that file).
     app/hd_disc.cpp app/hd_pictures.cpp
     # Item 7, HD Movies: the pack maker (FFmpeg as a process) and the in-game movie swap (K2's ai_movies_play, adapted to 640x480).

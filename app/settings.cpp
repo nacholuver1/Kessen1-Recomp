@@ -250,6 +250,19 @@ namespace kessen2
                 std::cout << "[kessen1] Steam Deck: first-start preset applied (internal resolution 2x); change it in kessen1.ini"
                           << std::endl;
             }
+            else if (const int mb = winGpuDedicatedMB(); mb > 0 && mb < 3500)
+            {
+                // First start on a modest graphics card (under about 3.5 GB of its own memory; an integrated one reports
+                // far less): a lower internal resolution so the game holds its speed. Only ever lowers the default; the
+                // player changes it in the launcher (or F3/F4 in game). Never applied once an ini exists.
+                const int lower = mb < 1500 ? 2 : 3;
+                if (lower < s.upscale)
+                {
+                    s.upscale = lower;
+                    std::cout << "[kessen1] graphics card with " << mb << " MB of its own memory: first-start internal resolution "
+                              << lower << "x; change it in the launcher or with F3/F4" << std::endl;
+                }
+            }
             saveSettings(s);
             return s;
         }
@@ -448,7 +461,7 @@ namespace kessen2
           << "japanese_disc = " << s.japaneseDisc << "          # not used in Kessen I\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
           << "smooth_60 = " << (s.smooth60 ? "on" : "off") << "          # not used in Kessen I\n"
-          << "present_new_only = " << (s.presentNewOnly ? "on" : "off") << "   # not used in Kessen I\n"
+          << "present_new_only = " << (s.presentNewOnly ? "on" : "off") << "   # Lossless Scaling mode: shows each new picture once (needs Borderless or Windowed)\n"
           << "vsync = " << (s.vsync ? "on" : "off") << "            # waits for the monitor's refresh (against tearing); off: less input delay\n"
           << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in the log (for finding dips)\n"
           << "rumble = " << (s.rumble ? "on" : "off") << "\n"

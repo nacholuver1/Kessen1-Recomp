@@ -1,0 +1,58 @@
+# Kessen PC
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+A native Windows port of **Kessen** (Koei, PlayStation 2, 2001, US release SLUS-20098), made by statically
+recompiling the game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a reimplemented runtime.
+
+> **AI-assisted.** This project was written with Claude (Anthropic) as a coding assistant, with
+> independent review by other AI tools and testing by a human. See "Credits".
+
+**You need your own copy of the game.** This repository contains no game data: no disc image, no game
+executable, no assets, no generated game code.
+
+> **Status: not released yet.** There is no public download. Settings, known issues and the release steps are still
+> being finished (see `docs/k1-vs-other-projects.md` for what is left).
+
+## Features
+- Runs the recompiled game natively, with the PS2's graphics and vector units handled by code taken from PCSX2
+  (GPL-3.0+) through the KillzoneRecomp-derived libraries in `external/`.
+- Internal resolution 1x to 8x, anti-aliasing, anisotropic filtering, sharpening, finer depth (stops armour flicker).
+- Widescreen (16:9, 16:10, 21:9, 32:9) with menus and the battle HUD kept in shape.
+- Optional, made on your own PC from your own disc, off by default: sharper menu pictures, movies and battle
+  textures (ground, horses, armour, scenery, skies, menus, maps).
+- Xbox or PlayStation button pictures, a sharper battle HUD, keyboard and mouse as a controller, rumble.
+- Launcher, memory-card backup, save import, update check, input record and replay for testing.
+- Keys in game: F1 frame counter, F3/F4 resolution down/up, F8 key list, F12 screenshot, F9 screenshot plus bug
+  capture, Alt+Enter window or fullscreen, hold Ctrl+Alt for 3 s twice to quit.
+
+## Using it
+1. Dump your own US Kessen disc (SLUS-20098) to an `.iso`.
+2. Start `kessen1.exe` (or use [RecompLauncher](https://recomplauncher.com), which reads `recomplauncher.json`) and
+   choose the `.iso`. Windows 10/11 64-bit, a CPU with AVX2 (any since about 2015).
+3. Everything stays in the program's folder (portable). Settings and logs are written there; send the log file
+   (`logs\kessen1.log`) when you report a problem. It starts with a block describing your PC, with no personal names.
+
+## Known issues
+- The title menu may twitch for one picture when it first appears.
+- Flag banners and the intro stills are not in the HD texture set.
+- A slow opening movie was seen once while the PC was busy with another heavy program.
+- The PCSX2 sound chip option is silent in this game; the default sound is used.
+
+## Building
+Needs Visual Studio 2022, CMake and the PS2Recomp toolchain. Read `CLAUDE.md` first: it lists the hard rules (no game
+data in commits, never edit generated code) and the build commands.
+
+## License
+GPL-3.0 (see `LICENSE`), because PS2Recomp and the PCSX2-derived code are GPL. Third-party components and credits:
+`THIRD_PARTY_NOTICES.md`.
+
+## Credits
+- [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and its contributors.
+- [PCSX2](https://pcsx2.net) (GS and microVU code), via KillzoneRecomp by drakolordx7.
+- [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) and FFmpeg for the optional
+  upscaling steps (downloaded or run on your PC, not part of this repository).
+- The sibling project Kessen II PC (same author), whose launcher, settings and tools were reused.
+- Written with Claude (Anthropic); code reviewed with Codex and challenged by another Claude model.
+
+Kessen is a trademark of its owner. This project is not affiliated with Koei Tecmo.

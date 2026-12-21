@@ -134,6 +134,7 @@ namespace kessen2
         double g_displayValue = 0.0;
         std::string g_note;
         double g_noteUntil = 0.0;
+        bool g_help = false; // F8: the key list
 
         void note(const std::string &text)
         {
@@ -190,6 +191,22 @@ namespace kessen2
             }
             if (GetTime() < g_noteUntil)
                 text(g_note.c_str(), row++);
+            if (g_help)
+            {
+                static const char *const kHelp[] = {
+                    "F1  frame counter on / off", "F3 / F4  resolution down / up", "F8  this list",
+                    "F9  screenshot + bug capture", "F12  screenshot", "Alt+Enter  window / full screen",
+                    "F2  release the mouse (mouse mode)", "Hold Ctrl+Alt 3 s, twice  quit",
+                    "More options: the launcher (--launcher)"};
+                const int small = std::max(12, size * 2 / 3);
+                int hy = y + (row + 1) * (size + size / 3);
+                for (const char *line : kHelp)
+                {
+                    DrawText(line, x + 1, hy + 1, small, Color{0, 0, 0, 200});
+                    DrawText(line, x, hy, small, Color{232, 196, 112, 255});
+                    hy += small + small / 3;
+                }
+            }
         }
 
         // ---- movies ----
@@ -479,6 +496,34 @@ namespace kessen2
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();
+        // Hold Ctrl+Alt for 3 s: arms "quit"; hold it 3 s again within 10 s and the window closes (a chord a pad player
+        // never hits by accident, and two steps so a save is not cut off by a slip).
+        {
+            static double heldSince = 0.0, armedUntil = 0.0;
+            const bool chord = (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) &&
+                               (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT));
+            const double now = GetTime();
+            if (!chord)
+                heldSince = 0.0;
+            else if (heldSince == 0.0)
+                heldSince = now;
+            else if (now - heldSince >= 3.0)
+            {
+                heldSince = now + 1e9; // one trigger per hold
+                if (now < armedUntil)
+                {
+                    note("Closing the game...");
+                    winRequestClose();
+                }
+                else
+                {
+                    armedUntil = now + 10.0;
+                    note("Quit? Hold Ctrl+Alt for 3 seconds again to close the game");
+                }
+            }
+        }
+        if (IsKeyPressed(KEY_F8))
+            g_help = !g_help;
         if (IsKeyPressed(KEY_F1))
         {
             g_fps = !g_fps;

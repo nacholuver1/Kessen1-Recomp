@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <dxgi.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -29,6 +30,42 @@ namespace kessen2
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         ShellExecuteW(nullptr, L"open", dir.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    int winGpuDedicatedMB()
+    {
+        // dxgi.dll loaded by hand: no import library needed, and a PC without it just reports "unknown".
+        HMODULE dll = LoadLibraryW(L"dxgi.dll");
+        if (!dll)
+            return 0;
+        using CreateFactory1 = HRESULT(WINAPI *)(REFIID, void **);
+        const auto create = reinterpret_cast<CreateFactory1>(GetProcAddress(dll, "CreateDXGIFactory1"));
+        int best = 0;
+        IDXGIFactory1 *factory = nullptr;
+        if (create && SUCCEEDED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory))) && factory)
+        {
+            IDXGIAdapter1 *adapter = nullptr;
+            for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; i++)
+            {
+                DXGI_ADAPTER_DESC1 d{};
+                if (SUCCEEDED(adapter->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+                    best = std::max(best, static_cast<int>(d.DedicatedVideoMemory / (1024 * 1024)));
+                adapter->Release();
+            }
+            factory->Release();
+        }
+        FreeLibrary(dll);
+        return best;
+    }
+
+    void winRequestClose()
+    {
+        HWND w = GetForegroundWindow();
+        DWORD pid = 0;
+        if (w)
+            GetWindowThreadProcessId(w, &pid);
+        if (w && pid == GetCurrentProcessId())
+            PostMessageW(w, WM_CLOSE, 0, 0);
     }
 
     bool winReplaceFile(const std::filesystem::path &from, const std::filesystem::path &to)

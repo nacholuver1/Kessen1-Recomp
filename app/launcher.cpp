@@ -6,6 +6,7 @@
 // change; keyboard, mouse or controller. The look follows Kessen's own screens (dark lacquer, gold serif titles
 // with a soft glow, parchment tones, the ringed astrolabe of the battle title cards), all drawn: no game art.
 #include "launcher.h"
+#include "bug_report.h"
 #include "card_import.h"
 #include "disc_finder.h"
 #include "hd_pictures.h"
@@ -186,8 +187,8 @@ namespace kessen2
         std::filesystem::path g_cardFolder;
         std::filesystem::path cardFolder() { return g_cardFolder.empty() ? exeDir() / "game" / "disc" / "mc0" : g_cardFolder; }
 
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kDiag, kVolume, kKeyboard, kController, kMouseRow,
-                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kHdTextures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kFrameGen, kDiag, kVolume, kKeyboard, kController, kMouseRow,
+                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kHdTextures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kBugReport, kShots, kReset, kQuit, kMainRows,
                        kHdMovies, /* hidden: after kMainRows, so no row is shown (release decision 2026-12-17); code kept for later */
                        kSoundEngine /* hidden too: the PCSX2 engine is silent in Kessen I (2026-12-19) */ };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gDithering, gBack, kGfxRows };
@@ -366,6 +367,7 @@ namespace kessen2
             case kFps: return "FPS Counter";
             case kDiag: return "Diagnostics";
             case kVsync: return "VSync";
+            case kFrameGen: return "Lossless Scaling Mode";
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
             case kMouseRow: return "Mouse";
@@ -380,6 +382,7 @@ namespace kessen2
             case kLauncherRow: return "Show Launcher at Start";
             case kUiScale: return "Launcher Text Size";
             case kLogs: return "Open Logs Folder";
+            case kBugReport: return "Make Bug Report";
             case kShots: return "Open Screenshots Folder";
             case kReset: return "Reset Settings";
             default: return "Quit";
@@ -409,6 +412,7 @@ namespace kessen2
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
             case kVsync: return s.vsync ? "On" : "Off";
+            case kFrameGen: return s.presentNewOnly ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
             case kButtonIcons: return s.buttonIcons == "auto" ? "Auto (by controller)" : s.buttonIcons == "playstation" ? "PlayStation" : s.buttonIcons == "xbox" ? "Xbox" : "Original";
             case kBattleHud: return s.battleHud == "sharp" ? "Sharp" : "Original";
@@ -456,6 +460,7 @@ namespace kessen2
             case kSoundEngine: return "PCSX2 has the PS2's reverb and noise effects. Standard lacks them: try it if sound misbehaves.";
             case kMovies: return "4:3 shows the story movies whole with black bars; Zoom fills the screen's width (the movies' own letterbox bars are cut).";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
+            case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once, so its frame generation can smooth the game. Needs Borderless or Windowed, not Fullscreen.";
             case kVsync: return "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
             case kKeyboard: return "Choose the keys for each PS2 button and both sticks.";
@@ -511,6 +516,7 @@ namespace kessen2
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
             case kUiScale: return "Bigger text for small or far screens; the list then scrolls. Only this screen changes.";
             case kLogs: return "The game's log files, for bug reports.";
+            case kBugReport: return "Packs the newest logs and your settings into one text file (user names hidden) and opens its folder. Attach it to your bug report.";
             case kShots: return "Where F12 screenshots are saved.";
             case kReset: return st.resetArmed ? "Press again to put every setting back to its default." : "Put every setting back to its default.";
             default: return "Close without starting the game.";
@@ -559,6 +565,7 @@ namespace kessen2
             case kFps: s.fpsCounter = !s.fpsCounter; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;
             case kVsync: s.vsync = !s.vsync; break;
+            case kFrameGen: s.presentNewOnly = !s.presentNewOnly; break;
             case kRumble: s.rumble = !s.rumble; break;
             case kButtonIcons:
             {
@@ -660,6 +667,20 @@ namespace kessen2
                 }
                 return 0;
             case kLogs: if (enter) winOpenFolder(exeDir() / "logs"); return 0;
+            case kBugReport:
+                if (enter)
+                {
+                    std::string err;
+                    const std::filesystem::path f = makeBugReport(err);
+                    if (f.empty())
+                        showMessage("The bug report could not be made: " + err, true);
+                    else
+                    {
+                        showMessage("Bug report saved:\n" + f.filename().string() + "\n\nIt opens in its folder. Attach it to your report.", false);
+                        winOpenFolder(f.parent_path());
+                    }
+                }
+                return 0;
             case kShots: if (enter) winOpenFolder(exeDir() / "Screenshots"); return 0;
             case kReset:
                 if (!enter)
