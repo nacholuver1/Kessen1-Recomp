@@ -3,9 +3,18 @@
 // (RECOMPLAUNCHER=1). K1_UPDATE_URL points the check at a local test server (a GitHub "releases/latest" JSON).
 #pragma once
 
+#include <filesystem>
+#include <string>
+
 namespace kessen2
 {
     const char *versionString(); // "1.0.0", from CMake project(VERSION)
+
+    // The file swap of an update, split out so a host test can drive it (work\updater_test): replaces the files of
+    // `src` inside `root` (existing ones kept as .old, appended to root\update\old-files.txt), rolling back on any
+    // failure. `why` names the failure; `partial` is true when the rollback could not restore everything.
+    bool updaterInstallTree(const std::filesystem::path &src, const std::filesystem::path &root, std::string &why,
+                            bool &partial);
 
     // Removes the .old files a previous update left (call early in every player start).
     void updaterCleanup();

@@ -56,6 +56,7 @@ namespace kessen2
         bool stableTag(const std::string &t)
         {
             size_t i = (!t.empty() && (t[0] == 'v' || t[0] == 'V')) ? 1 : 0;
+            const size_t i0 = i;
             int dots = 0;
             if (i >= t.size())
                 return false;
@@ -66,7 +67,14 @@ namespace kessen2
                 else if (t[i] < '0' || t[i] > '9')
                     return false;
             }
-            return dots == 2 && t.back() != '.' && t.find("..") == std::string::npos;
+            size_t run = 0; // each number at most 9 digits: atoi never overflows
+            for (size_t k = i0; k < t.size(); ++k)
+            {
+                run = (t[k] == '.') ? 0 : run + 1;
+                if (run > 9)
+                    return false;
+            }
+            return dots == 2 && t.back() != '.' && t.find("..") == std::string::npos && t[i0] != '.';
         }
 
         std::vector<int> parseVersion(std::string v)
@@ -146,44 +154,330 @@ namespace kessen2
             return false;
         }
 
+        // UTF-8 bytes of a path with ASCII letters lower-cased. Never .string(): that is the ANSI code page, which
+        // throws (or loses characters) for file names outside it.
+        std::string lowerU8(const fs::path &p)
+        {
+            const std::u8string u = p.u8string();
+            std::string t(u.begin(), u.end());
+            for (char &c : t)
+                if (c >= 'A' && c <= 'Z')
+                    c = char(c - 'A' + 'a');
+            return t;
+        }
+
         bool skipped(const fs::path &rel)
         {
-            auto lower = [](std::string t) {
-                for (char &c : t)
-                    c = char(std::tolower(static_cast<unsigned char>(c)));
-                return t;
-            };
-            const std::string first = lower(rel.begin()->string());
-            const std::string name = lower(rel.filename().string());
-            // K1 ships its game code as game/code/k1_game.dll, so that one folder is updated; the rest of game/ (the boot
-            // ELF extracted from the player's disc, the memory cards) never is.
-            std::string second;
-            if (std::distance(rel.begin(), rel.end()) > 1)
-                second = lower((++rel.begin())->string());
-            const bool gameData = first == "game" && second != "code";
+            const std::string first = lowerU8(*rel.begin());
+            const std::string name = lowerU8(rel.filename());
+            // The game code (game/code) is built on the player's PC from their disc (app/first_start_build.cpp), and the
+            // rest of game/ (the boot ELF extracted from the disc, the memory cards) is theirs too: game/ is never updated.
+            const bool gameData = first == "game";
             return name == "kessen1.ini" || first == "logs" || first == "mc0" || first == "mc1" || first == "backups" ||
                    gameData || first == "update" || first == "movies" || first == "textures" || first == "maps";
         }
 
+        // Paths updaterCleanup() never deletes (the player's cards, logs, settings...). `rel` is relative to the install.
+        bool cleanupProtected(const fs::path &rel)
+        {
+            const std::string a = lowerU8(*rel.begin()); // Windows paths are case-insensitive; UTF-8, not the ANSI page
+            const std::string fn = lowerU8(rel.filename());
+            // A '~' in any part could be an 8.3 alias ("SCREEN~1") that dodges the name checks: never acted on.
+            for (const auto &part : rel)
+                if (part.native().find(L'~') != std::wstring::npos)
+                    return true;
+            return a == "backups" || a == "logs" || a == "screenshots" || a == "game" || a == "mc0" || a == "mc1" ||
+                   fn.find(".ini") != std::string::npos;
+        }
+
         void say(const char *m) { std::cout << "[kessen1] update: " << m << std::endl; }
 
-        bool apply(const Release &r)
+        // 0: nothing there, 1: a plain file or folder, 2: a link / junction / other reparse point, 3: unreadable.
+        // Callers treat >= 2 as "do not touch". GetFileAttributesW looks at the entry itself and does not follow links.
+        int linkState(const fs::path &p)
+        {
+            const DWORD a = GetFileAttributesW(p.c_str());
+            if (a == INVALID_FILE_ATTRIBUTES)
+            {
+                const DWORD e = GetLastError();
+                return (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? 0 : 3;
+            }
+            return (a & FILE_ATTRIBUTE_REPARSE_POINT) ? 2 : 1;
+        }
+
+        // One entry per file being replaced, pushed BEFORE anything is done to the file, so the rollback list and the
+        // old-file list can never get out of step.
+        struct Replaced
+        {
+            fs::path dst, old;
+            bool renamed = false;   // dst was moved to old
+            bool copyTried = false; // a copy to dst was started (it may be partial)
+        };
+
+        struct Txn
+        {
+            std::vector<Replaced> done;
+            std::vector<fs::path> madeDirs; // folders this update created, in creation order
+        };
+
+        // Undo, newest first. False when a file could not be put back. Never throws, and is called once per update.
+        bool rollBack(Txn &t) noexcept
+        {
+            bool all = true;
+            for (size_t i = t.done.size(); i-- > 0;)
+            {
+                try
+                {
+                    Replaced &d = t.done[i];
+                    std::error_code e1, e2;
+                    if (d.copyTried)
+                    {
+                        fs::remove(d.dst, e1); // false without an error when it is already gone
+                        if (e1)
+                            all = false;
+                    }
+                    if (d.renamed)
+                    {
+                        fs::rename(d.old, d.dst, e2);
+                        if (e2)
+                            all = false;
+                    }
+                }
+                catch (...)
+                {
+                    all = false;
+                }
+            }
+            for (size_t i = t.madeDirs.size(); i-- > 0;)
+            {
+                try
+                {
+                    std::error_code e;
+                    fs::remove(t.madeDirs[i], e); // only removes an empty folder; a leftover empty folder is harmless
+                }
+                catch (...)
+                {
+                }
+            }
+            return all;
+        }
+
+        // The swap itself. Returns nullptr on success, else a short reason (a literal; nothing here allocates it).
+        const char *doInstall(const fs::path &src, const fs::path &root, Txn &t)
+        {
+            std::error_code ec;
+            const fs::path updateDir = root / "update";
+            if (linkState(updateDir) != 1 || !fs::is_directory(updateDir, ec))
+                return "the update folder is missing or is a link";
+            if (linkState(src) != 1) // the unpacked release folder itself (a top folder could be a junction)
+                return "the download folder is a link";
+            std::vector<fs::path> files;
+            {
+                fs::recursive_directory_iterator it(src, ec), end;
+                if (ec)
+                    return "could not list the downloaded files";
+                while (it != end)
+                {
+                    const fs::path &ep = it->path();
+                    if (linkState(ep) >= 2) // a link or junction in the download is never followed
+                        return "the download holds a link";
+                    std::error_code ec2;
+                    const bool reg = it->is_regular_file(ec2);
+                    if (ec2)
+                        return "could not list the downloaded files"; // a status error must not drop a file silently
+                    if (reg)
+                        files.push_back(ep);
+                    it.increment(ec);
+                    if (ec)
+                        return "could not list the downloaded files"; // the list would be incomplete
+                }
+            }
+            t.done.reserve(files.size());
+            for (const fs::path &from : files)
+            {
+                const fs::path rel = from.lexically_relative(src);
+                bool bad = rel.empty() || rel.is_absolute() || rel.has_root_name();
+                for (const auto &part : rel)
+                    if (part == ".." || part == ".")
+                        bad = true;
+                if (bad)
+                    return "the download holds an unsafe path";
+                if (skipped(rel))
+                    continue;
+                if (cleanupProtected(rel)) // updaterCleanup() would never delete its backup: do not create one
+                    continue;
+                // ".old" is ours: a release file with that ending could overwrite a recovery copy.
+                const std::string lname = lowerU8(rel.filename());
+                if (lname.size() >= 4 && lname.compare(lname.size() - 4, 4, ".old") == 0)
+                    return "the download holds a .old file";
+                // Every folder from the install root down must be a real folder (or made now), and so must the
+                // target: a link anywhere on the way could send the file outside the install.
+                fs::path cur = root;
+                for (const auto &part : rel.parent_path())
+                {
+                    cur /= part;
+                    const int s = linkState(cur);
+                    if (s == 0)
+                    {
+                        t.madeDirs.push_back(cur); // recorded first: a failed create is harmless to undo
+                        fs::create_directory(cur, ec);
+                        if (ec || linkState(cur) != 1)
+                            return "could not make a folder, or it is a link";
+                    }
+                    else if (s >= 2 || !fs::is_directory(cur, ec))
+                        return "a folder in the install is a link or not a folder";
+                }
+                const fs::path dst = root / rel;
+                const int ds = linkState(dst);
+                if (ds >= 2 || (ds == 1 && !fs::is_regular_file(dst, ec)))
+                    return "a file in the install is a link or not a file";
+                t.done.emplace_back();
+                Replaced &d = t.done.back();
+                d.dst = dst;
+                d.old = fs::path(dst.native() + L".old");
+                if (ds == 1)
+                {
+                    // A .old left by an earlier update (or a failed rollback) is the recovery copy: never touch it.
+                    // MoveFileExW without a replace flag also fails if one appears in between.
+                    if (linkState(d.old) != 0)
+                        return "an older .old backup is still in the way; remove or rename it first";
+                    if (!MoveFileExW(dst.c_str(), d.old.c_str(), 0))
+                        return "could not move an existing file aside";
+                    d.renamed = true;
+                }
+                d.copyTried = true;
+                fs::copy_file(from, dst, fs::copy_options::none, ec);
+                if (ec)
+                {
+                    if (ec == std::errc::file_exists)
+                        d.copyTried = false; // somebody else's file appeared there: not ours to delete
+                    return "could not copy a new file in";
+                }
+            }
+            // The list the next start uses to delete the .old files: existing lines (a cleanup that could not finish)
+            // plus ours, written whole to a temporary file and moved into place, so it is complete or unchanged.
+            std::string content;
+            const fs::path listPath = updateDir / "old-files.txt", tmpPath = updateDir / "old-files.txt.new";
+            bool any = false;
+            for (const auto &d : t.done)
+                any = any || d.renamed;
+            if (!any)
+                return nullptr;
+            const int ls = linkState(listPath);
+            if (ls >= 2)
+                return "the old-files list is a link";
+            if (ls == 1)
+            {
+                std::ifstream in(listPath, std::ios::binary);
+                if (!in)
+                    return "could not read the old-files list";
+                char buf[4096];
+                while (in.read(buf, sizeof buf), in.gcount() > 0)
+                    content.append(buf, size_t(in.gcount()));
+                if (in.bad() || !in.eof())
+                    return "could not read the old-files list";
+                if (!content.empty() && content.back() != '\n')
+                    content += '\n';
+            }
+            // A leftover temporary file is removed by name (a hard link to another file is only unlinked, never truncated).
+            fs::remove(tmpPath, ec);
+            if (linkState(tmpPath) != 0)
+                return "could not clear the temporary old-files list";
+            for (const auto &d : t.done)
+                if (d.renamed)
+                {
+                    const std::u8string u = d.old.u8string(); // not string(): the ANSI code page throws on some names
+                    content.append(reinterpret_cast<const char *>(u.data()), u.size());
+                    content += '\n';
+                }
+            bool wrote = false;
+            {
+                std::ofstream out(tmpPath, std::ios::trunc | std::ios::binary);
+                if (out)
+                {
+                    out.write(content.data(), std::streamsize(content.size()));
+                    out.flush();
+                    out.close();
+                    wrote = !out.fail();
+                }
+            }
+            if (!wrote || !MoveFileExW(tmpPath.c_str(), listPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            {
+                fs::remove(tmpPath, ec);
+                return "could not write the list of old files";
+            }
+            return nullptr;
+        }
+
+        // Lists the regular files under src, then swaps them into root: each existing file is kept as "<name>.old", the
+        // new one is copied in, any failure rolls everything back (once). On success the .old paths are in
+        // update\old-files.txt for updaterCleanup(). `partial`: a failure that could not be fully rolled back.
+        bool installTree(const fs::path &src, const fs::path &root, std::string &why, bool &partial)
+        {
+            partial = false;
+            Txn t;
+            const char *reason = nullptr;
+            try
+            {
+                reason = doInstall(src, root, t);
+            }
+            catch (...)
+            {
+                reason = "unexpected error while replacing files";
+            }
+            if (!reason)
+                return true;
+            const bool restored = rollBack(t);
+            partial = !restored;
+            try
+            {
+                why = reason;
+                if (!restored)
+                    why += "; could not fully roll back: the previous files are kept as .old next to them";
+                else if (!t.done.empty())
+                    why += "; rolled back";
+            }
+            catch (...)
+            {
+            }
+            return false;
+        }
+
+        bool applyImpl(const Release &r)
         {
             const fs::path root = exeDir(), work = root / "update";
             const std::string tag = std::to_string(GetTickCount64());
             const fs::path zip = work / ("release-" + tag + ".zip"), stage = work / ("stage-" + tag);
             std::error_code ec;
+            if (linkState(work) != 1) // nothing is staged, downloaded or unpacked through a link (or a missing folder)
+            {
+                fs::create_directories(work, ec);
+                if (linkState(work) != 1)
+                {
+                    say("the update folder is a link or cannot be made");
+                    MessageBoxW(nullptr, L"The update could not be installed. The game was not changed.", L"Kessen I PC",
+                                MB_OK | MB_ICONWARNING);
+                    return false;
+                }
+            }
             fs::remove_all(stage, ec);
-            fs::create_directories(stage, ec);
-            const auto bail = [&](const char *why) {
+            const bool stageClear = linkState(stage) == 0; // a stale or linked folder here must not be unpacked into
+            if (stageClear)
+                fs::create_directories(stage, ec);
+            const auto bail = [&](const char *why, bool incompleteRollback = false) {
                 fs::remove(zip, ec);
                 fs::remove_all(stage, ec);
                 say(why);
-                MessageBoxW(nullptr, L"The update could not be installed. The game was not changed.", L"Kessen I PC",
-                            MB_OK | MB_ICONWARNING);
+                MessageBoxW(nullptr,
+                            incompleteRollback
+                                ? L"The update could not be installed, and the previous files could not all be put back. "
+                                  L"Some of them are kept next to the new ones with the extra ending .old. "
+                                  L"Please reinstall the game from the download page (your settings, saves and game files are kept)."
+                                : L"The update could not be installed. The game was not changed.",
+                            L"Kessen I PC", MB_OK | MB_ICONWARNING);
                 return false;
             };
-            if (!fs::is_directory(stage, ec) || !fs::is_empty(stage, ec))
+            if (!stageClear || linkState(stage) != 1 || !fs::is_directory(stage, ec) || !fs::is_empty(stage, ec))
                 return bail("cannot make a fresh folder for the update");
             FetchOptions fo;
             fo.totalTimeoutMs = 20 * 60 * 1000;
@@ -210,118 +504,168 @@ namespace kessen2
                 for (const auto &e : fs::directory_iterator(stage, ec))
                     if (e.is_directory() && fs::exists(e.path() / "kessen1.exe"))
                         src = e.path();
-            if (!fs::is_regular_file(src / "kessen1.exe", ec) || !fs::is_regular_file(src / "game" / "code" / "k1_game.dll", ec))
-                return bail("the download is incomplete (needs kessen1.exe and game/code/k1_game.dll)");
+            if (!fs::is_regular_file(src / "kessen1.exe", ec) || !fs::is_regular_file(src / "compiler" / "manifest.txt", ec))
+                return bail("the download is incomplete (needs kessen1.exe and compiler/manifest.txt)");
 
-            std::vector<fs::path> moved; // relative paths now replaced
-            std::vector<fs::path> hadOld;
-            bool ok = true;
-            for (const auto &e : fs::recursive_directory_iterator(src, ec))
-            {
-                if (e.is_symlink() || !e.is_regular_file())
-                    continue; // links in an archive are never followed
-                const fs::path rel = e.path().lexically_relative(src);
-                bool bad = rel.empty() || rel.is_absolute() || rel.has_root_name();
-                for (const auto &part : rel)
-                    if (part == ".." || part == ".")
-                        bad = true;
-                if (bad)
-                {
-                    ok = false;
-                    break;
-                }
-                if (skipped(rel))
-                    continue;
-                const fs::path dst = root / rel, old = fs::path(dst.wstring() + L".old");
-                if (fs::is_symlink(dst, ec) || fs::is_symlink(dst.parent_path(), ec))
-                {
-                    ok = false; // an existing link at the target could point anywhere
-                    break;
-                }
-                fs::create_directories(dst.parent_path(), ec);
-                bool existed = fs::exists(dst);
-                if (existed)
-                {
-                    fs::remove(old, ec);
-                    fs::rename(dst, old, ec);
-                    if (ec) { ok = false; break; }
-                }
-                fs::copy_file(e.path(), dst, fs::copy_options::overwrite_existing, ec);
-                if (ec)
-                {
-                    fs::remove(dst, ec); // a partial copy is never left behind
-                    if (existed)
-                        fs::rename(old, dst, ec);
-                    ok = false;
-                    break;
-                }
-                moved.push_back(rel);
-                hadOld.push_back(existed ? old : fs::path());
-            }
-            if (!ok)
-            {
-                for (size_t i = moved.size(); i-- > 0;) // roll back
-                {
-                    const fs::path dst = root / moved[i];
-                    fs::remove(dst, ec);
-                    if (!hadOld[i].empty())
-                        fs::rename(hadOld[i], dst, ec);
-                }
-                return bail("could not replace the files; rolled back");
-            }
-            std::ofstream list(root / "update" / "old-files.txt", std::ios::trunc);
-            for (const auto &o : hadOld)
-                if (!o.empty())
-                    list << o.string() << "\n";
-            list.close();
+            std::string why;
+            bool partial = false;
+            if (!installTree(src, root, why, partial))
+                return bail(why.c_str(), partial);
             fs::remove(zip, ec);
             fs::remove_all(stage, ec);
             return true;
         }
+
+        // Any filesystem exception ends the update with a message, never the player's start.
+        bool apply(const Release &r)
+        {
+            try
+            {
+                return applyImpl(r);
+            }
+            catch (...)
+            {
+                say("unexpected error while installing");
+                MessageBoxW(nullptr, L"The update could not be installed. Some files may be left next to the originals with the extra ending .old; "
+                                     L"if the game does not start, reinstall it from the download page (your settings, saves and game files are kept).",
+                            L"Kessen I PC", MB_OK | MB_ICONWARNING);
+                return false;
+            }
+        }
+    }
+
+    bool updaterInstallTree(const fs::path &src, const fs::path &root, std::string &why, bool &partial)
+    {
+        return installTree(src, root, why, partial);
+    }
+
+    namespace
+    {
+        void cleanupOldFiles();
     }
 
     void updaterCleanup()
     {
+        try
+        {
+            cleanupOldFiles();
+        }
+        catch (...)
+        {
+            // A name or path the filesystem layer rejects must never stop the game from starting.
+        }
+    }
+
+    namespace
+    {
+    void cleanupOldFiles()
+    {
         std::error_code ec;
-        const fs::path list = exeDir() / "update" / "old-files.txt";
-        std::ifstream f(list);
+        const fs::path root = fs::path(exeDir()).lexically_normal();
+        const fs::path list = root / "update" / "old-files.txt";
+        if (linkState(root / "update") != 1 || linkState(list) != 1) // no list, or a link: nothing to do
+            return;
+        std::ifstream f(list, std::ios::binary);
         if (!f)
             return;
         std::string line;
-        bool all = true, warned = false;
-        const fs::path root = fs::weakly_canonical(exeDir(), ec);
+        // Lines whose file could not be deleted yet. Only these stay in the list: a line that was done must not stay,
+        // or a later update that recreates the same .old (a recovery copy) would be deleted by the stale entry.
+        std::vector<std::string> kept;
+        bool keepAll = false, warned = false;
         while (std::getline(f, line))
         {
-            // Only "<program folder>\...\*.old" files are ours to delete; any other line is ignored.
-            const fs::path p = fs::weakly_canonical(fs::path(line), ec);
-            const auto rel = p.lexically_relative(root);
-            const bool inside = !rel.empty() && *rel.begin() != ".." && !rel.is_absolute() && p.extension() == ".old";
-            // Never touch cards, discs, backups, logs or settings, even if the list names them.
-            bool protectedPath = false;
-            if (inside)
+            try
             {
-                auto it = rel.begin();
-                const std::string a = it->string();
-                std::string b;
-                if (++it != rel.end())
-                    b = it->string();
-                if (a == "backups" || a == "logs" || a == "screenshots" || (a == "game" && b != "code") || p.filename().string().find(".ini") != std::string::npos)
-                    protectedPath = true;
-            }
-            if (inside && protectedPath)
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line.find('\0') != std::string::npos) // a NUL would cut the name short in the Win32 calls
+                continue;
+            // Only "<program folder>\...\*.old" files are ours to delete; any other line is ignored. The path is judged
+            // as written (lexically), never resolved first: a link on the way must not widen what it can reach.
+            const fs::path p = fs::path(std::u8string(line.begin(), line.end())).lexically_normal();
+            const fs::path rel = p.lexically_relative(root);
+            const bool inside = !rel.empty() && rel.is_relative() && !rel.has_root_name() && *rel.begin() != ".." &&
+                                *rel.begin() != "." && lowerU8(p.extension()) == ".old";
+            if (!inside)
+                continue;
+            // Never touch cards, discs, backups, logs or settings, even if the list names them.
+            if (cleanupProtected(rel))
             {
                 if (!warned)
                     std::cout << "[kessen1] update cleanup: skipped a protected path in old-files.txt" << std::endl;
                 warned = true;
                 continue;
             }
-            if (inside && !fs::remove(p, ec) && fs::exists(p))
-                all = false;
+            int worst = 1;
+            fs::path cur = root;
+            for (const auto &part : rel)
+            {
+                cur /= part;
+                worst = (std::max)(worst, linkState(cur)); // 0 (gone) counts as plain: nothing to delete
+            }
+            if (worst == 3)
+            {
+                kept.push_back(line); // could not even read an entry: try again next start
+                continue;
+            }
+            if (worst == 2)
+            {
+                std::cout << "[kessen1] update cleanup: skipped a path through a link in old-files.txt" << std::endl;
+                continue;
+            }
+            if (linkState(p) == 0)
+                continue; // already gone (an earlier, partly finished cleanup)
+            ec.clear();
+            if (!fs::is_regular_file(p, ec)) // files only (fs::remove would also delete an empty folder)
+            {
+                if (ec)
+                    kept.push_back(line);
+                continue;
+            }
+            fs::remove(p, ec);
+            if (ec)
+                kept.push_back(line); // could not delete (in use, no rights): keep this line for the next start
+            }
+            catch (...)
+            {
+                // A line the filesystem layer rejects (invalid UTF-8...) is ignored; the rest are still processed.
+            }
         }
+        if (f.bad())
+            keepAll = true; // a read error is not the end of the list: leave it exactly as it is
         f.close();
-        if (all)
+        if (keepAll)
+            return;
+        if (kept.empty())
+        {
             fs::remove(list, ec);
+            return;
+        }
+        // Rewrite the list with the unfinished lines only (temporary file, then moved into place).
+        std::string content;
+        for (const std::string &k : kept)
+            content += k + "\n";
+        const fs::path tmp = root / "update" / "old-files.cleanup.new"; // not the installer's temporary name
+        fs::remove(tmp, ec);
+        if (linkState(tmp) != 0)
+            return;
+        bool wrote = false;
+        {
+            std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+            if (out)
+            {
+                out.write(content.data(), std::streamsize(content.size()));
+                out.flush();
+                out.close();
+                wrote = !out.fail();
+            }
+        }
+        if (!wrote || !MoveFileExW(tmp.c_str(), list.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            fs::remove(tmp, ec);
     }
+    }
+
 
     bool updaterCheckAndApply(bool enabled)
     {
@@ -329,8 +673,19 @@ namespace kessen2
         if (!enabled || (managed && *managed && std::string(managed) != "0"))
             return false;
         const HANDLE once = CreateMutexW(nullptr, TRUE, L"Local\\KessenIUpdater");
-        if (once && GetLastError() == ERROR_ALREADY_EXISTS)
-            return false; // another copy is already checking or installing
+        if (!once)
+            return false;
+        if (GetLastError() == ERROR_ALREADY_EXISTS)
+        {
+            CloseHandle(once); // the other copy's mutex must not outlive it through our handle
+            return false;
+        }
+        struct Guard // released on every way out except a successful update (the caller exits at once then)
+        {
+            HANDLE h;
+            bool keep = false;
+            ~Guard() { if (!keep) CloseHandle(h); }
+        } guard{once}; // another copy is already checking or installing (or no way to tell): do not update
         Release r;
         if (!fetchLatest(r))
         {
@@ -349,14 +704,13 @@ namespace kessen2
             return false;
         if (!apply(r))
             return false;
+        guard.keep = true; // installed: the caller exits now, the mutex goes with the process
         STARTUPINFOW si{};
         si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
         std::wstring cmd = GetCommandLineW();
-        wchar_t cwd[MAX_PATH] = {};
-        GetCurrentDirectoryW(MAX_PATH, cwd); // relative paths in the arguments keep their meaning
         if (!CreateProcessW((exeDir() / "kessen1.exe").c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                            cwd, &si, &pi))
+                            nullptr, &si, &pi)) // nullptr: the new process inherits the current folder, so relative arguments keep their meaning
         {
             MessageBoxW(nullptr, L"Updated. Please start the game again.", L"Kessen I PC", MB_OK);
             return true;
