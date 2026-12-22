@@ -63,3 +63,13 @@ user says.
 - Still open: the Microsoft submission, final rebuild after any last commit (rebuild, package, rescan, hashes into the notes), the user's final local test of the final zip,
   repo public + tag + release, then FUNDING.yml, RecompLauncher and recomp.fyi steps below. Steam Deck: see `docs/steam-deck-k1.md`.
 - **Microsoft false-positive submission made 2026-12-21 20:05** (form filled by Claude, file picked and human check done by the user): submission ID `9ddd98a0-b2a9-4b85-bb3c-06947c9dc3df`, file `kessen1.exe` sha `23a8ea7c...142e`, user opinion "incorrect detection". Status when checked 20:10: Submitted, determination Pending, cloud/client detection Trojan:Win32/Wacatac.C!ml shown as pending. Details page: https://www.microsoft.com/en-us/wdsi/submission/9ddd98a0-b2a9-4b85-bb3c-06947c9dc3df (needs the user's sign-in). Recheck in a few days; after a clear verdict rescan the release exe with `vt_check.py`.
+
+## Auto Mode window, 2026-12-22 14:05-15:00 EST (user, chat 11:03)
+The Kessen III session runs Auto Mode until 14:00 and may be testing, so no game launch or heavy build before 14:05. Plan for the window, in order:
+1. Check `kessen3.exe` and the CPU/GPU load first; if it is still running, wait.
+2. Clean-folder first start of the final zip (`work\cf_firststart100.ps1`, 1 launch; delete the half-made `work\cf-Ünï3` first).
+3. Recheck VirusTotal and the Microsoft submission; add the Microsoft "Not malware" ruling (ID 9ddd98a0...) to the release notes.
+4. Held for the user (not done in Auto Mode): push, make the repo public, tag and publish, FUNDING.yml, Protect main ruleset, RecompLauncher submission, Reddit posts.
+
+## Clean-folder first start of the final 1.0.0 zip, 2026-12-22 11:51 (user approved, 1 launch, hands off)
+Unzipped `Kessen1PC-1.0.0-Windows-x64.zip` (sha `31363f47...1c6d`) into `work\cf-Ünï3` and started `kessen1.exe --no-launcher --iso <US iso>`. Game-code build 276 s (k1_game.dll 67 MB), then the game ran about 70 s, responding, closed normally, exit 0. Log: no "error" lines, ends "run ended"; `[gs] vsyncs=3736 presented=1843`. Screen grab: one black frame with "0 FPS" (same as the 2026-12-21 run, which the user confirmed was a cutscene start). Not checked by eye this time.

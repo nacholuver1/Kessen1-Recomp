@@ -27,5 +27,8 @@ Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SU
 SHA256 of the zip: `31363f47b567b95a389a62152523cd6afccde64ff20e6a5a6307e1c404e31c6d` (packaged 2026-12-22; recheck if the zip is rebuilt)
 VirusTotal (2026-12-21): `kessen1.exe` `23a8ea7c5d7d5ab7bea372d3e2b910fa4c631297ecf3b59164013c100c3f142e`: 1 of 69 (Microsoft `Wacatac.B!ml`, machine-learning verdict, a false positive: the
 program is built from the public source above). `ps2_recomp.exe` and `ps2_analyzer.exe`: 0 of 69.
+We submitted `kessen1.exe` to Microsoft on 2026-12-21 (submission `9ddd98a0-b2a9-4b85-bb3c-06947c9dc3df`); Microsoft's analysts ruled it
+**"Not malware"** on 2026-12-22. VirusTotal may keep showing the old Microsoft flag until Microsoft's detection rules refresh; Windows Defender
+rules from 2026-12-22 (version 1.467.121.0) scanned the file with no detection.
 
 Reviewed by Codex; written with the help of Claude (AI assistance).
