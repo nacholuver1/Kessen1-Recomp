@@ -33,6 +33,20 @@ executable, no assets, no generated game code.
 3. Everything stays in the program's folder (portable). Settings and logs are written there; send the log file
    (`logs\kessen1.log`) when you report a problem. It starts with a block describing your PC, with no personal names.
 
+## First start
+The first time you start it, the program builds the game code from your own disc (a one-time step, with a progress
+window; it uses the compiler in the `compiler` folder). On a desktop PC this took about 5 minutes (measured: 276 s
+with half of an 8-core CPU). A handheld or a PC with few cores is much slower: the sister project Kessen II took about
+17 minutes on a ROG Xbox Ally X. Nothing is sent anywhere; the built code stays in `game\code` in the program's folder.
+
+## Steam Deck and Linux (Proton)
+**Untested.** There is no native Linux build; the Windows zip is meant to run under Proton, like the sister projects.
+Not yet checked for this game: the first-start build, the file picker and message boxes under gamescope, speed and sound.
+On a Steam Deck (Steam sets `SteamDeck=1`) a lighter first-start picture preset is applied (2x internal resolution,
+Smooth 60 and far soldiers off). Other handhelds get the desktop defaults, so lower the internal resolution in the
+launcher first. If you try it, a report with `logs\kessen1.log` (it holds no user names) helps: device, Proton version,
+minutes the first-start build took, battle frame rate, sound clean or not.
+
 ## Known issues
 - Lossless Scaling mode (off by default) can hitch at the start of special moves in battle; the cause is not yet fixed.
 - The title menu may twitch for one picture when it first appears.
