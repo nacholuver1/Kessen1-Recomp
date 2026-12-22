@@ -82,6 +82,8 @@ for p in sorted((rel / "resources").rglob("*")):
         if p.suffix.lower() not in SHADER_EXT:
             sys.exit(f"unexpected file in resources (not a shader/text file): {p}")
         files.append((p, "resources/" + p.relative_to(rel / "resources").as_posix()))
+for _lp in sorted((root / "licenses").glob("*.txt")):
+    files.append((_lp, "licenses/" + _lp.name))
 for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md"):
     files.append((root / name, name))
 # The repository's README says "not released yet"; the zip's own README is that text with the zip wording (the status

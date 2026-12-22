@@ -4,9 +4,9 @@ DRAFT: written 2026-12-21 from this project's `external/*/VENDORED.txt` and from
 which carry the same components. Before a release, check each licence file in the actual build (see CLAUDE.md).
 
 Checked 2026-12-21 against the tree: licence files are present for PS2Recomp, kzgs/kzvu/kzspu2 (GPL-3.0), PCSX2 (`COPYING.GPLv3`),
-raylib, Dear ImGui and rlImGui (`external/_deps`). Still to do before a release: the xxHash licence file was not found in the tree,
-`external/ffmpeg/licenses` holds only SDL2 (ship the FFmpeg LGPL-2.1 text and the build's source offer), and the release folder
-must carry each licence text next to the exe.
+raylib, Dear ImGui and rlImGui (`external/_deps`). Added 2026-12-22: `licenses/xxHash-LICENSE.txt` (BSD-2-Clause, copied from the notice
+in xxhash.h) and `licenses/FFmpeg-LGPL-2.1.txt` (the standard text from gnu.org, SHA-256 `20e50fe7...5d95`). The packager copies the
+`licenses` folder into the zip. The raylib, Dear ImGui and rlImGui texts were copied from `external/_deps` into `licenses/` the same day.
 
 ## PS2Recomp
 - Source: https://github.com/ran-j/PS2Recomp (fork: https://github.com/nacholuver1/PS2Recomp)
@@ -47,3 +47,19 @@ must carry each licence text next to the exe.
 
 ## Studied, not copied
 - PCSX2 (reference for correct behaviour), Play! (https://github.com/jpd002/Play-), ps2sdk (https://github.com/ps2dev/ps2sdk).
+
+## Corresponding source of a release (GPL-3.0)
+A release zip is built from these exact sources:
+- **This project:** https://github.com/nacholuver1/Kessen1-Recomp at the release's tag (`v<version>`); the tag's commit is named in
+  the release notes. It holds `patches/` (our PS2Recomp and PCSX2 changes) and `external/kzgs`, `kzvu`, `kzspu2`, `pcsx2` as vendored.
+- **Recompiler and analyzer** (`compiler\ps2_recomp.exe`, `ps2_analyzer.exe`): the same two binaries as in the Kessen II PC 1.0.3
+  release (SHA-256 `0e4abe30...19d2` and `40b140bc...75d9`, compared byte for byte 2026-12-21), built from the PS2Recomp fork
+  https://github.com/nacholuver1/PS2Recomp commit `a7e07ff1d93363810099256fd26ebcff0d7755a3` (public).
+- **PCSX2 source used by kzgs, kzvu and kzspu2:** https://github.com/PCSX2/pcsx2 commit `646df006a4688063e56c0826e7ea4b8bb0c112c4`.
+- **LLVM** (`compiler\clang.exe`, `lld-link.exe`): official release `llvmorg-23.1.6`
+  (https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.6), unmodified, fetched by `tools/fetch-llvm.py`.
+- **FFmpeg** (the DLLs): LGPL source at https://ffmpeg.org (build: System233/ffmpeg-msvc-prebuilt).
+  Licence text: `licenses/FFmpeg-LGPL-2.1.txt`. Source offer: the FFmpeg source for the shipped DLLs is available from https://ffmpeg.org and the
+  build's own repository above (the DLLs are an unmodified LGPL shared build, used only through their public interface); on request we will
+  also send the exact source archive the build used.
+Before publishing: the repository must be public (it is private now) and carry the tag.
