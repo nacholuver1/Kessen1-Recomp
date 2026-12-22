@@ -1,6 +1,5 @@
-**Kessen I PC 1.0.0** (draft 2026-12-21; the user publishes). Native Windows port of Kessen (PS2, Koei, US SLUS-20098) by static
-recompilation. Source and build instructions: https://github.com/nacholuver1/Kessen1-Recomp (tag `v1.0.0`; built from commit <FILL IN
-at tagging> and the PS2Recomp fork commit a7e07ff).
+**Kessen I PC 1.0.0** (released 2026-12-22). Native Windows port of Kessen (PS2, Koei, US SLUS-20098) by static
+recompilation. Source and build instructions: https://github.com/nacholuver1/Kessen1-Recomp (the commit tagged `v1.0.0`, with the PS2Recomp fork commit a7e07ff).
 
 **You need your own US disc** as an `.iso`. This download contains no game data and no game code: on the first start the program builds
 the game code from your disc (about 5 minutes on a desktop; much longer on a handheld).
@@ -8,7 +7,7 @@ the game code from your disc (about 5 minutes on a desktop; much longer on a han
 ### What you get
 - The game running natively with the PS2's graphics, vector units and sound handled by PCSX2-derived code; 1x to 8x internal resolution,
   anti-aliasing, anisotropic filtering, widescreen (16:9, 16:10, 21:9, 32:9) with menus and the battle HUD kept in shape.
-- Optional extras made on your own PC from your own disc, off by default: sharper menu pictures, movies and battle textures.
+- Optional extras made on your own PC from your own disc, off by default: sharper menu pictures, movies (experimental) and battle textures.
 - Launcher, memory-card backup, save import, keyboard and mouse as a controller, rumble, update check (off by default).
 
 ### Known issues

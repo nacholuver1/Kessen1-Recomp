@@ -11,8 +11,8 @@ recompiling the game's executable with [PS2Recomp](https://github.com/ran-j/PS2R
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status: not released yet.** There is no public download. Settings, known issues and the release steps are still
-> being finished (see `docs/k1-vs-other-projects.md` for what is left).
+> **Status: released (1.0.0).** Download the Windows zip from the [Releases](https://github.com/nacholuver1/Kessen1-Recomp/releases) page.
+> You need your own US disc image; the first start builds the game code on your PC (about 5 minutes). Known issues are in the release notes.
 
 ## Features
 - Runs the recompiled game natively, with the PS2's graphics and vector units handled by code taken from PCSX2
