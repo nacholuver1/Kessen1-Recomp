@@ -48,3 +48,18 @@ user says.
 3. recomp.fyi reads public GitHub repos: the repo must be public with the file on the default branch. Check the listing appears
    afterwards at https://recomp.fyi/ (no other submission step is recorded in the other projects' docs; if the site asks for one, record it here).
 4. Also list on Recompendium (recompendium.com) if the other projects were (not recorded in their docs; ask the user).
+
+## Release setup run, 2026-12-21 (candidate, nothing published or pushed)
+- Version set to **1.0.0** (`project(Kessen1PC VERSION 1.0.0)`); exe rebuilt 19:54 with a VERSIONINFO resource (`app/kessen1.rc.in`, new).
+- Packager run: `work/release100/Kessen1PC-1.0.0-Windows-x64.zip` (115.2 MB, 444 files, content check clean; `release_checks.ps1` file checks ok).
+  `k1_game.dll` reference rebuilt with the shipped compiler: same SHA-256 as before (`1a29f4be...`). Zip SHA-256 changes with every build: take it from the final one.
+- VirusTotal: `ps2_recomp.exe` and `ps2_analyzer.exe` 0/69. **`kessen1.exe` 1/69, Microsoft `Trojan:Win32/Wacatac.B!ml`**, both without the resource
+  (sha `8d531581...`, kept as `work/kessen1-1.0.0-noresource.exe`) and with it (sha `23a8ea7c...`). Both already link with `/Brepro /OPT:NOICF`. A machine-learning
+  false positive; per the SOP: no packing or obfuscation; **the user submits the exact release exe to Microsoft** (https://www.microsoft.com/wdsi/filesubmission, "I believe this file should not be detected")
+  and we rescan, or try one more build change at a time. `release_checks.ps1 -VirusTotal` fails with "not a file: C" (path handling); `vt_check.py` run directly works.
+- Corresponding source: the compiler binaries are byte-identical to Kessen II 1.0.3's, whose source is the public PS2Recomp fork commit a7e07ff: written into `THIRD_PARTY_NOTICES.md`.
+  The Kessen I repo is private and untagged, so the source offer is not yet true: it needs the repo public with tag `v1.0.0`.
+- Release notes draft: `docs/release-notes-1.0.0.md` (placeholders: commit, zip hash, exe hash).
+- Still open: the Microsoft submission, final rebuild after any last commit (rebuild, package, rescan, hashes into the notes), the user's final local test of the final zip,
+  repo public + tag + release, then FUNDING.yml, RecompLauncher and recomp.fyi steps below. Steam Deck: see `docs/steam-deck-k1.md`.
+- **Microsoft false-positive submission made 2026-12-21 20:05** (form filled by Claude, file picked and human check done by the user): submission ID `9ddd98a0-b2a9-4b85-bb3c-06947c9dc3df`, file `kessen1.exe` sha `23a8ea7c...142e`, user opinion "incorrect detection". Status when checked 20:10: Submitted, determination Pending, cloud/client detection Trojan:Win32/Wacatac.C!ml shown as pending. Details page: https://www.microsoft.com/en-us/wdsi/submission/9ddd98a0-b2a9-4b85-bb3c-06947c9dc3df (needs the user's sign-in). Recheck in a few days; after a clear verdict rescan the release exe with `vt_check.py`.

@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.24) # LINK_LIBRARY:WHOLE_ARCHIVE
 if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE); build with --config Release")
 endif()
-project(Kessen1PC VERSION 0.0.1 LANGUAGES C CXX)
+project(Kessen1PC VERSION 1.0.0 LANGUAGES C CXX)
 if(MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro /OPT:NOICF")
 endif()
@@ -29,6 +29,14 @@ add_subdirectory(external/PS2Recomp)
 
 set(K1_VERSION_STRING "${PROJECT_VERSION}")
 
+# The exe's VERSIONINFO (SOP section 6: it changed Microsoft's machine-learning verdict on our unsigned exes in the other projects).
+set(K1_RC "")
+if(WIN32)
+    string(REPLACE "." "," K1_VERSION_COMMAS "${PROJECT_VERSION}.0")
+    configure_file("${CMAKE_SOURCE_DIR}/app/kessen1.rc.in" "${CMAKE_BINARY_DIR}/kessen1.rc" @ONLY)
+    set(K1_RC "${CMAKE_BINARY_DIR}/kessen1.rc")
+endif()
+
 add_executable(kessen1
     app/main.cpp app/k1_overrides.cpp app/k1_instrument.cpp app/k1_stubs.cpp app/k1_tripwire.cpp app/k1_wtrap.cpp
     app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/mouse_pad.cpp
@@ -41,7 +49,7 @@ add_executable(kessen1
     # Item 8a, HD Pictures: the disc texture scanner and the pack maker (xxhash for the scanner from PCSX2's tree, only for that file).
     app/hd_disc.cpp app/hd_pictures.cpp
     # Item 7, HD Movies: the pack maker (FFmpeg as a process) and the in-game movie swap (K2's ai_movies_play, adapted to 640x480).
-    app/hd_movies.cpp app/hd_movies_play.cpp)
+    app/hd_movies.cpp app/hd_movies_play.cpp ${K1_RC})
 set_source_files_properties(app/hd_disc.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/external/pcsx2/3rdparty/include")
 target_compile_definitions(kessen1 PRIVATE K2_GAME_DLL=1 K1_BUILD=1 K2_VERSION="${K1_VERSION_STRING}")
 target_include_directories(kessen1 PRIVATE "${CMAKE_SOURCE_DIR}/app")
