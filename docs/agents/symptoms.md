@@ -5,6 +5,7 @@ Source: `docs/stage-a-plan.md` (entry codes in the status column) and `patches/`
 
 | Symptom in player words | Usual cause, file, function | First cheap check | Status |
 |---|---|---|---|
+| First start says the game code is missing / "compiler changed" / exit 20-25 | `app/first_start_build.cpp` (build identity vs `game\code\built.txt`, `compiler\manifest.txt`); exit codes in `recomplauncher.json` | Delete `game\code` and start again; read `logs\build-game-code.log` (it says "byte-identical to the developer build" when right); `docs/first-start-build-k1.md` | New 2026-12-21 |
 | Stuck or black on the memory-card check after the logo | Card poll returned "busy" forever; `ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp` (Sync mode 1 now reports running once) | `K1_MC_RUNNING_POLLS=0` restores the old behaviour | Fixed, run 9 (B7g, B7h) |
 | Black screen a few seconds after the Koei logo | Game uses thread priority 0, scheduler refused it; `ps2xRuntime/src/lib/Kernel/EeScheduler.cpp` `createThread`, `changePriority` | `patches/b5-priority0.patch` applied? | Fixed for that stage (run 3); watch starvation |
 | Menus and title text invisible, music plays | Depth test off (ZTE=0, ZTST=0) treated as "never"; `ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp` | `patches/b8-gs-zte.patch` applied? | Fixed, run 22 (B7w); CPU renderer |

@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CS = r"D:\Crimson Skies - High Road to Revenge\dist\CrimsonSkiesRecomp-1.11.0-win64\compiler"
 K2 = r"D:\Kessen II"
 RES = os.path.join(K2, "work", "s1", "clang-res")
+RES0 = RES
 INC = os.path.join(K2, "external", "PS2Recomp", "ps2xRuntime", "include")
 DEFS = ["-DNDEBUG", "-DWIN32", "-D_WINDOWS", "-DPS2_RUNTIME_LOGS=1", "-DPS2X_ENABLE_IOP_RPC_TRACE=1",
         "-DPLATFORM_DESKTOP", "-DGRAPHICS_API_OPENGL_33"]
@@ -26,13 +27,25 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--out", default=os.path.join(ROOT, "work", "clang"))
+    ap.add_argument("--out", default=None, help="output folder (default work/clang, or work/clang-dll with --dll)")
+    ap.add_argument("--clang-dir", help="folder with clang.exe and lld-link.exe (default: the Crimson Skies release's compiler folder; "
+                    "the release's pinned LLVM is work/llvm/clang-dir, tools/fetch-llvm.py)")
+    ap.add_argument("--resource-dir", help="clang's resource folder (the one holding include/); default: K2's work/s1/clang-res")
+    ap.add_argument("--runtime-include", help="the guest/runtime include tree (default: Kessen II's, byte-identical to this project's)")
     ap.add_argument("--dll", action="store_true", help="K2 DLL mode: -DPS2_GUEST_DLL, link one DLL with no imports (default: static lib)")
     a = ap.parse_args()
-    global FLAGS
+    global FLAGS, CS, RES, INC
+    if a.clang_dir:
+        CS = a.clang_dir
+    if a.resource_dir:
+        RES = a.resource_dir
+    if a.runtime_include:
+        INC = a.runtime_include
+    FLAGS = [RES if f == RES0 else f for f in FLAGS]
     if a.dll:
         FLAGS = [f for f in FLAGS if f != "-fms-runtime-lib=dll"] + ["-DPS2_GUEST_DLL"]
-        a.out = os.path.join(ROOT, "work", "clang-dll")
+        a.out = a.out or os.path.join(ROOT, "work", "clang-dll")
+    a.out = a.out or os.path.join(ROOT, "work", "clang")
     gen = os.path.join(ROOT, "generated")
     clang = os.path.join(CS, "clang.exe")
     files = sorted(glob.glob(os.path.join(glob.escape(gen), "*.cpp")))
@@ -91,7 +104,7 @@ def link_dll(a, clang, objs):
     source (read only). Then a minimal PE check: x64, no import table, exports listed."""
     import struct
     support = os.path.join(a.out, "ps2_guest_dll_support.obj")
-    src = os.path.join(K2, "external", "PS2Recomp", "ps2xRuntime", "guest", "ps2_guest_dll_support.cpp")
+    src = os.path.join(os.path.dirname(INC), "guest", "ps2_guest_dll_support.cpp")
     p = subprocess.run([clang] + FLAGS + ["-funwind-tables", "-fasynchronous-unwind-tables", "-c", src, "-o", support],
                        capture_output=True, text=True)
     if p.returncode:

@@ -35,7 +35,7 @@ add_executable(kessen1
     app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp
     app/flip_counter.cpp app/timeline_log.cpp app/ee_sampler.cpp app/settings.cpp app/player.cpp app/win_platform.cpp
-    app/frame_stats.cpp app/early_env.cpp app/game_code.cpp app/sysinfo.cpp app/cpu_check.cpp app/wide2d.cpp
+    app/frame_stats.cpp app/early_env.cpp app/game_code.cpp app/sysinfo.cpp app/cpu_check.cpp app/wide2d.cpp app/first_start_build.cpp
     # Item 4, the player-facing wrapper: launcher, disc finder (+ boot ELF reader), save import, updater (+ its WinHTTP client).
     app/launcher.cpp app/disc_finder.cpp app/boot_elf.cpp app/card_import.cpp app/bug_report.cpp app/updater.cpp app/portable_fetch.cpp
     # Item 8a, HD Pictures: the disc texture scanner and the pack maker (xxhash for the scanner from PCSX2's tree, only for that file).

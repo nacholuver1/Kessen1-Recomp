@@ -14,6 +14,8 @@ app/k1_switch_tables.inc
 analysis/*
 !analysis/recomp_overrides.json
 !analysis/k1_extra_targets.txt
+!analysis/rows/
+!analysis/rows/*
 # game screenshots
 docs/*.png
 # downloaded / copied libraries (changes to them are kept in patches/)

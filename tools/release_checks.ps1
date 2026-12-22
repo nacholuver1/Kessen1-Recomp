@@ -19,13 +19,17 @@ Expand-Archive -Path $Zip -DestinationPath $scratch
 Write-Host "unzipped to $scratch"
 
 $fail = 0
-foreach ($need in 'kessen1.exe', 'recomplauncher.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md') {
+foreach ($need in 'kessen1.exe', 'compiler\clang.exe', 'compiler\LLVM-LICENSE.txt', 'compiler\manifest.txt', 'recomplauncher.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md') {
     if (Test-Path (Join-Path $scratch $need)) { Write-Host "ok      $need" } else { Write-Host "MISSING $need"; $fail++ }
 }
 foreach ($bad in 'kessen1.ini', 'game', 'generated', 'out', 'mc0', 'mc1') {
     if (Test-Path (Join-Path $scratch $bad)) { Write-Host "SHOULD NOT SHIP: $bad (settings file or game data)"; $fail++ }
 }
-& python -I (Join-Path $proj 'tools\content_check.py') --allow kessen1.exe $scratch
+# Programs allowed above the size limit (MZ header still required): our exe and the compiler folder's tools, and the DLLs.
+$allow = @('kessen1.exe', 'compiler/ps2_recomp.exe', 'compiler/ps2_analyzer.exe', 'compiler/clang.exe', 'compiler/lld-link.exe')
+$allow += Get-ChildItem -Path $scratch -Filter *.dll -File | ForEach-Object { $_.Name }
+$allowArgs = @(); foreach ($a in $allow) { $allowArgs += '--allow'; $allowArgs += $a }
+& python -I (Join-Path $proj 'tools\content_check.py') @allowArgs $scratch
 if ($LASTEXITCODE -ne 0) { Write-Host "content check FAILED"; $fail++ }
 
 if ($VirusTotal) {

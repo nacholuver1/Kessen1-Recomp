@@ -39,7 +39,7 @@
       "--iso",
       "{input:game}"
     ],
-    "label": "Optional extras (the game itself needs no build step)",
+    "label": "Builds the game code from your disc first (a few minutes, once), then the optional extras",
     "options": [
       {
         "id": "hd_pictures_plain",
@@ -86,7 +86,12 @@
     }
   ],
   "exit_codes": {
+    "20": "The game code could not be built from your disc: see logs\\build-game-code.log.",
     "21": "This is not the US Kessen disc (SLUS-20098), or the disc image cannot be read: choose a disc image of the US release.",
+    "22": "Not enough disk space to build the game code: about 2 GB free is needed in the game folder.",
+    "23": "Building the game code was stopped. It starts again the next time you play.",
+    "24": "The game code is already being built (another copy of the game is running).",
+    "25": "The compiler folder is missing or damaged: install the release again.",
     "26": "This PC's processor is too old: Kessen I PC needs AVX2 (Intel Haswell 2013, AMD Excavator 2015 or newer)."
   },
   "saves": [

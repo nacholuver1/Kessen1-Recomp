@@ -1,13 +1,12 @@
-// The player-side game-code build (docs/first-start-build.md, step 3). One process, no Python: it does what the
-// developer tools do, in the same order and with the same flags, so the player's DLLs equal the developer's:
-//   tools/py/bns_overlays.py + make_combined_elf.py   -> overlays from LINKDATA.BNS, combined ELFs
-//   tools/py/make_recomp_config.py                    -> the resident config (from ps2_analyzer's output)
-//   tools/py/make_overlay_sets.py (template, registry) -> the overlay configs and overlay_registry.cpp
-//   tools/build_game_clang.py --mode dll              -> unity batches, clang, lld-link, the PE check
+// The player-side game-code build (docs/first-start-build-k1.md; Kessen II's docs/first-start-build.md step 3 is the
+// model). One process, no Python: it does what the developer tools do, in the same order and with the same flags, so the
+// player's DLL equals the developer's:
+//   tools/make_recomp_config.py                -> the resident config (from ps2_analyzer's output)
+//   tools/k1_build_clang.py --dll              -> unity batches, clang, lld-link, the PE check
 // Keep each part in step with its tool. Inputs come from compiler\ next to the exe (the packager assembles it): the
-// recompiler, analyzer, clang, lld-link, clang's resource headers, the runtime include tree, the guest sources, the
-// committed function rows and the resident overrides. Output: game\code\kessen2_game.dll, kessen2_overlays.dll,
-// kessen2_audit.dll and built.txt (written last).
+// recompiler, analyzer, clang, lld-link, clang's resource headers, the runtime include tree, the guest support source,
+// the committed function rows and jump tables and the overrides. Output: game\code\k1_game.dll and built.txt
+// (written last). Kessen I has one code set: no overlays and no audit set.
 #include "first_start_build.h"
 
 #include "game_code.h"
@@ -49,12 +48,11 @@ namespace kessen2
 {
     namespace
     {
-        constexpr int kBuiltFormat = 2; // 2: three DLLs (the audit set)
+        constexpr int kBuiltFormat = 1; // 1: k1_game.dll
         constexpr int kGuestAbi = 2; // PS2_GUEST_ABI_VERSION of the guest headers in compiler\include
         static_assert(kGuestAbi == PS2_GUEST_ABI_VERSION, "the player build's ABI line must follow the guest header");
         constexpr uint64_t kSector = 2048;
         constexpr size_t kBatch = 64;
-        constexpr uint32_t kOvlHeader = 0x80;
 
         // ---------------------------------------------------------------- small helpers
         struct Fail
@@ -147,16 +145,23 @@ namespace kessen2
             std::ifstream f(p, std::ios::binary);
             if (!f)
                 return false;
-            out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            f.seekg(0, std::ios::end);
+            const std::streamoff size = f.tellg();
+            if (size < 0)
+                return false;
+            f.seekg(0, std::ios::beg);
+            out.assign(size_t(size), '\0');
+            if (size > 0 && !f.read(out.data(), size))
+                return out.clear(), false; // an incomplete read is a failure, never a shorter text
             return true;
         }
 
         bool readBytes(const fs::path &p, std::vector<uint8_t> &out)
         {
-            std::ifstream f(p, std::ios::binary);
-            if (!f)
+            std::string s;
+            if (!readAll(p, s)) // exact size, a short read fails
                 return false;
-            out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            out.assign(s.begin(), s.end());
             return true;
         }
 
@@ -402,10 +407,17 @@ namespace kessen2
             std::string t;
             if (!readAll(p, t))
                 return false;
-            JsonParser jp{t};
-            out = jp.value();
-            jp.ws();
-            return jp.ok && jp.i == t.size() && out.kind == Json::Obj;
+            try
+            {
+                JsonParser jp{t};
+                out = jp.value();
+                jp.ws();
+                return jp.ok && jp.i == t.size() && out.kind == Json::Obj;
+            }
+            catch (...) // a bad \u escape or number: a damaged file, not a crash
+            {
+                return false;
+            }
         }
 
         // ---------------------------------------------------------------- the build's log and progress
@@ -665,124 +677,6 @@ namespace kessen2
             return true;
         }
 
-        struct Overlay
-        {
-            uint32_t index = 0, load = 0, image = 0, extra = 0;
-            std::string name, file; // "evs.bin", "002_evs.bin"
-            std::vector<uint8_t> data;
-        };
-
-        // tools/py/bns_overlays.py: every 'MWo3' header on a sector boundary of LINKDATA.BNS. Each overlay is named,
-        // checked against the manifest (`want`: file name -> SHA-256) and kept only if it is the expected one, so a
-        // changed file can never make this hold more than the real overlays.
-        bool scanOverlays(std::ifstream &f, const IsoEntry &bns, const Json &want, const std::atomic<bool> &stop,
-                          std::vector<Overlay> &out, std::string &err)
-        {
-            std::set<std::string> seen;
-            if (bns.flags & 0x80)
-                return err = "LINKDATA.BNS is a multi-extent file", false;
-            for (uint32_t sec = 0; sec < bns.size / kSector; ++sec)
-            {
-                if ((sec & 4095) == 0 && stop)
-                    return err = "stopped", false;
-                uint8_t head[kOvlHeader];
-                f.clear();
-                f.seekg((uint64_t(bns.lba) + sec) * kSector);
-                if (!f.read(reinterpret_cast<char *>(head), sizeof head))
-                    return err = "LINKDATA.BNS could not be read", false;
-                if (std::memcmp(head, "MWo3", 4) != 0)
-                    continue;
-                if (stop)
-                    return err = "stopped", false;
-                Overlay o;
-                o.index = le32(head + 4);
-                o.load = le32(head + 8);
-                o.image = le32(head + 0xC);
-                o.extra = le32(head + 0x10);
-                const uint32_t a18 = le32(head + 0x18), a1c = le32(head + 0x1C);
-                const char *nm = reinterpret_cast<const char *>(head + 0x20);
-                o.name.assign(nm, strnlen(nm, 0x20));
-                const uint64_t total = uint64_t(o.image) + o.extra;
-                if (uint64_t(sec) * kSector + total > bns.size || total < kOvlHeader || total > (16u << 20))
-                    return err = "overlay " + std::to_string(o.index) + " runs past the end of LINKDATA.BNS", false;
-                if (a18 != a1c || a18 != ((o.load + o.image + o.extra + 0x7f) & ~0x7fu))
-                    return err = "overlay " + std::to_string(o.index) + ": unexpected header layout", false;
-                if (o.name.empty() || !std::all_of(o.name.begin(), o.name.end(), [](char c) {
-                        return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_';
-                    }))
-                    return err = "overlay " + std::to_string(o.index) + ": odd file name", false;
-                char fn[64];
-                std::snprintf(fn, sizeof fn, "%03u_%s", o.index, o.name.c_str());
-                o.file = fn;
-                const Json *w = want.get(o.file);
-                if (!w || w->kind != Json::Str || !seen.insert(o.file).second)
-                    return err = o.file + " is not one of this game's overlays", false;
-                o.data.resize(size_t(total));
-                f.clear();
-                f.seekg((uint64_t(bns.lba) + sec) * kSector);
-                if (!f.read(reinterpret_cast<char *>(o.data.data()), std::streamsize(total)))
-                    return err = "overlay " + std::to_string(o.index) + ": short read", false;
-                if (sha256(o.data) != w->s)
-                    return err = o.file + " differs", false;
-                out.push_back(std::move(o));
-            }
-            if (seen.size() != want.o.size())
-                return err = "overlays missing", false;
-            return true;
-        }
-
-        // tools/py/make_combined_elf.py: each payload into the first unused empty segment and section at its address.
-        bool combineElf(const std::vector<uint8_t> &boot, const std::vector<const Overlay *> &parts,
-                        std::vector<uint8_t> &d, std::string &err)
-        {
-            d = boot;
-            if (d.size() < 52 || std::memcmp(d.data(), "\x7f" "ELF", 4) != 0 || d[4] != 1 || d[5] != 1)
-                return err = "the boot program is not a 32-bit little-endian ELF", false;
-            const uint32_t phoff = le32(&d[28]), shoff = le32(&d[32]);
-            const uint16_t phnum = le16(&d[44]), shentsize = le16(&d[46]), shnum = le16(&d[48]);
-            if (le16(&d[42]) != 32 || shentsize != 40 || phoff + phnum * 32u > d.size() ||
-                shoff + uint64_t(shnum) * shentsize > d.size())
-                return err = "unexpected ELF header sizes", false;
-            std::set<int> usedPh, usedSh;
-            for (const Overlay *o : parts)
-            {
-                const uint32_t len = uint32_t(o->data.size());
-                int ph = -1, sh = -1;
-                for (int i = 0; i < phnum && ph < 0; ++i)
-                {
-                    const size_t b = phoff + i * 32;
-                    if (!usedPh.count(i) && le32(&d[b + 8]) == o->load && le32(&d[b + 16]) == 0 && le32(&d[b + 20]) >= len)
-                        ph = i;
-                }
-                for (int i = 0; i < shnum && sh < 0; ++i)
-                {
-                    const size_t b = shoff + i * size_t(shentsize);
-                    if (!usedSh.count(i) && le32(&d[b + 12]) == o->load && le32(&d[b + 20]) == 0)
-                        sh = i;
-                }
-                if (ph < 0 || sh < 0)
-                    return err = o->file + ": no empty segment at its load address is large enough", false;
-                usedPh.insert(ph);
-                usedSh.insert(sh);
-                const size_t base = phoff + ph * 32, sbase = shoff + sh * size_t(shentsize);
-                const uint32_t align = std::max({16u, le32(&d[base + 28]), le32(&d[sbase + 32])});
-                if (!align || (align & (align - 1)) || align > (1u << 20))
-                    return err = o->file + ": odd alignment", false;
-                while (d.size() % align != o->load % align)
-                    d.push_back(0);
-                const uint32_t off = uint32_t(d.size());
-                d.insert(d.end(), o->data.begin(), o->data.end());
-                put32(d, base + 4, off);
-                put32(d, base + 16, len);
-                put32(d, base + 24, 5);
-                put32(d, sbase + 4, 1);
-                put32(d, sbase + 8, 6);
-                put32(d, sbase + 16, off);
-                put32(d, sbase + 20, len);
-            }
-            return true;
-        }
-
         bool elfWord(const std::vector<uint8_t> &d, uint32_t address, uint32_t &word)
         {
             const uint32_t phoff = le32(&d[0x1C]);
@@ -916,7 +810,8 @@ namespace kessen2
 
         bool residentConfig(const std::string &analyzer, const fs::path &elf, const fs::path &csv, const fs::path &out,
                             const std::vector<uint8_t> &elfBytes, const Overrides &ov, const std::set<uint32_t> &starts,
-                            std::string &config, std::string &err)
+                            const std::string &jumpTables, const std::string &jumpTablesHeuristic, std::string &config,
+                            std::string &err)
         {
             std::vector<std::string> L = splitLines(analyzer);
             auto quoteOk = [](const std::string &s) { return s.find('"') == std::string::npos; };
@@ -943,7 +838,7 @@ namespace kessen2
                 if (it == L.end())
                     return err = "override \"guest_abi\" did not apply", false;
                 L.insert(it + 1, {"guest_abi = true", "guest_set_id = \"resident\"",
-                                  "table_register_function = \"k2RegisterResident\""});
+                                  "table_register_function = \"k1RegisterResident\""});
             }
             for (const auto &p : ov.patches)
             {
@@ -955,21 +850,38 @@ namespace kessen2
                                  hex8(p.original, true), false;
             }
             {
-                auto a = std::find(L.begin(), L.end(), "[patches]");
-                auto b = std::find(a, L.end(), "[performance]");
-                if (a == L.end() || b == L.end())
-                    return err = "override \"drop analyzer patches\" did not apply", false;
-                std::vector<std::string> mine = {"[patches]",
-                                                 "# analyzer NOP patches removed: false positives (stores to data, not code)",
-                                                 "# ours: tools/py/make_recomp_config.py PATCHES", "instructions = ["};
+                // tools/make_recomp_config.py: the analyzer wrote no [patches] section on this game (when it does, ours
+                // replaces it), then the jump tables go in front of [performance].
+                auto perf = std::find(L.begin(), L.end(), "[performance]");
+                if (perf == L.end())
+                    return err = "override \"add patches section\" did not apply", false;
+                auto a = std::find(L.begin(), perf, "[patches]");
+                std::vector<std::string> mine;
+                if (a != perf)
+                {
+                    mine = {"[patches]", "# analyzer NOP patches removed: false positives (stores to data, not code)",
+                            "# ours: tools/make_recomp_config.py PATCHES", "instructions = ["};
+                    L.erase(a, perf);
+                }
+                else
+                    mine = {"[patches]", "# ours: tools/make_recomp_config.py PATCHES (K1: analyzer made none)",
+                            "instructions = ["};
                 for (const auto &p : ov.patches)
                     mine.push_back("  { address = \"0x" + hex8(p.address, true) + "\", value = \"0x" + hex8(p.value, true) +
                                    "\" },  # " + p.why);
                 mine.push_back("]");
                 mine.push_back("");
-                const size_t ai = size_t(a - L.begin()), bi = size_t(b - L.begin());
-                L.erase(L.begin() + ai, L.begin() + bi);
-                L.insert(L.begin() + ai, mine.begin(), mine.end());
+                // Jump tables: the exact-bound tables, then the unbounded ones (their header line dropped).
+                std::vector<std::string> jt = splitLines(jumpTables), jt2 = splitLines(jumpTablesHeuristic);
+                if (jt.size() < 3 || jt2.size() < 3 || std::count(jt.begin(), jt.end(), "[jump_tables]") != 1 ||
+                    std::count(jt2.begin(), jt2.end(), "[jump_tables]") != 1)
+                    return err = "the jump-table files are not in the expected shape", false;
+                jt2.erase(std::find(jt2.begin(), jt2.end(), "[jump_tables]"));
+                jt.insert(jt.end(), jt2.begin(), jt2.end());
+                jt.push_back("");
+                mine.insert(mine.end(), jt.begin(), jt.end());
+                perf = std::find(L.begin(), L.end(), "[performance]");
+                L.insert(perf, mine.begin(), mine.end());
             }
             for (const auto &s : ov.skip)
                 if (!startsWith(s.first, "@0x") || !starts.count(uint32_t(addrOf(s.first))))
@@ -1012,8 +924,12 @@ namespace kessen2
             auto count = [&](const std::string &l) { return std::count(L.begin(), L.end(), l); };
             if (count("input = \"" + elfS + "\"") != 1 || count("ghidra_output = \"" + csvS + "\"") != 1 ||
                 count("output = \"" + outS + "\"") != 1 || count("guest_abi = true") != 1 ||
-                count("guest_set_id = \"resident\"") != 1 || count("table_register_function = \"k2RegisterResident\"") != 1)
+                count("guest_set_id = \"resident\"") != 1 || count("table_register_function = \"k1RegisterResident\"") != 1)
                 return err = "resident config end-state check failed (paths or guest ABI)", false;
+            if (std::count(L.begin(), L.end(), "[[jump_tables.table]]") != 339)
+                return err = "expected 339 jump tables in the config", false;
+            if (std::count(L.begin(), L.end(), "[patches]") != 1)
+                return err = "resident config end-state check failed (patches)", false;
             bool f1 = false, f2 = false, f3 = false;
             const auto stubs = arrayEntries(L, "stubs", f1), untracked = arrayEntries(L, "untracked_stubs", f2),
                        entries = arrayEntries(L, "entry_points", f3);
@@ -1041,74 +957,6 @@ namespace kessen2
             return true;
         }
 
-        // tools/py/make_overlay_sets.py make_set(): the overlay set's config.
-        std::string overlayConfig(const Overlay &o, const std::string &tag, const fs::path &elf, const fs::path &csv,
-                                  const fs::path &out)
-        {
-            const std::string name = o.name.substr(0, o.name.size() - 4);
-            std::string t;
-            t += "# Kessen II overlay " + std::to_string(o.index) + " (" + name + "): generated by tools/py/make_overlay_sets.py\n";
-            t += "[general]\n";
-            t += "input = \"" + fwd(elf) + "\"\n";
-            t += "ghidra_output = \"" + fwd(csv) + "\"\n";
-            t += "output = \"" + fwd(out) + "/\"\n";
-            t += "single_file_output = false\npatch_syscalls = false\npatch_cop0 = true\npatch_cache = true\n";
-            t += "symbol_prefix = \"ovl" + tag + "_\"\n";
-            t += "table_register_function = \"k2RegisterOvl" + tag + "\"\n";
-            t += "guest_abi = true\n";
-            t += "guest_set_id = \"ovl" + tag + "\"\n";
-            t += "stubs = []\nskip = []\n\n[patches]\ninstructions = []\n";
-            return t;
-        }
-
-        // tools/py/make_overlay_sets.py registry_text(): keep the two identical.
-        std::string registryText(const std::vector<const Overlay *> &sets)
-        {
-            std::string t = "// Generated by tools/py/make_overlay_sets.py (or app/first_start_build.cpp): the overlay sets "
-                            "of this build.\n#include \"overlay_registry.h\"\n\n";
-            char b[256];
-            for (const Overlay *o : sets)
-            {
-                std::snprintf(b, sizeof b,
-                              "extern \"C\" int32_t k2RegisterOvl%03u(const Ps2HostApi *api, Ps2GuestTable *table);\n",
-                              o->index);
-                t += b;
-            }
-            t += "\nK2_OVERLAY_REGISTRY_EXPORT const K2OverlaySet k2OverlaySets[] = {\n";
-            for (const Overlay *o : sets)
-            {
-                std::snprintf(b, sizeof b, "    {%uu, \"%s\", 0x%xu, \"%03u\", &k2RegisterOvl%03u},\n", o->index,
-                              o->name.substr(0, o->name.size() - 4).c_str(), o->load, o->index, o->index);
-                t += b;
-            }
-            t += "    {0u, nullptr, 0u, nullptr, nullptr}, // terminator\n};\n";
-            return t;
-        }
-
-        // The audit set: the game's own copies of bound library functions (rows: compiler\rows\audit.csv), which
-        // app/vu0_ps2.cpp runs for the sceVu0 functions (PS2 float rules) and --selftest compares with the host handlers.
-        std::string auditConfig()
-        {
-            return "# Kessen II audit set: generated by tools/py/make_audit_set.py\n"
-                   "[general]\n"
-                   "input = \"../../ana/SLUS_202.75.app.elf\"\n"
-                   "ghidra_output = \"../../ana/audit.csv\"\n"
-                   "output = \"./\"\n"
-                   "single_file_output = false\n"
-                   "patch_syscalls = false\n"
-                   "patch_cop0 = true\n"
-                   "patch_cache = true\n"
-                   "symbol_prefix = \"audit_\"\n"
-                   "table_register_function = \"k2RegisterAudit\"\n"
-                   "guest_abi = true\n"
-                   "guest_set_id = \"audit\"\n"
-                   "stubs = []\n"
-                   "skip = []\n"
-                   "\n"
-                   "[patches]\n"
-                   "instructions = []\n";
-        }
-
         bool recompOk(const fs::path &log, const fs::path &out, std::string &why)
         {
             std::string l;
@@ -1119,11 +967,15 @@ namespace kessen2
             if (!fs::exists(out / "register_functions.cpp"))
                 return why = "no register_functions.cpp", false;
             std::error_code ec;
-            for (const auto &e : fs::directory_iterator(out, ec))
+            fs::directory_iterator dirIt(out, ec);
+            if (ec)
+                return why = "could not list the generated files", false;
+            for (const auto &e : dirIt)
                 if (e.path().extension() == ".cpp")
                 {
                     std::string c;
-                    readAll(e.path(), c);
+                    if (!readAll(e.path(), c))
+                        return why = "could not read " + u8(e.path().filename()), false;
                     if (c.find("// ERROR") != std::string::npos)
                         return why = "// ERROR in " + u8(e.path().filename()), false;
                 }
@@ -1295,9 +1147,9 @@ namespace kessen2
             }
             // Everything the build runs or reads by name must be listed (and so checked).
             for (const char *need : {"ps2_recomp.exe", "ps2_analyzer.exe", "clang.exe", "lld-link.exe",
-                                     "recomp_overrides.json", "rows/manifest.json", "rows/resident.csv", "rows/audit.csv",
-                                     "guest/ps2_guest_dll_support.cpp", "guest/ps2_guest_probe.cpp",
-                                     "include/ps2_guest_abi.h", "include/ps2_guest_context.h", "include/overlay_registry.h"})
+                                     "recomp_overrides.json", "rows/manifest.json", "rows/resident.csv", "rows/jumptables.toml",
+                                     "rows/jumptables_heuristic.toml", "guest/ps2_guest_dll_support.cpp",
+                                     "include/ps2_guest_abi.h", "include/ps2_guest_context.h"})
                 if (!listed.count(need))
                     return why = std::string("compiler\\manifest.txt does not list ") + need, false;
             return true;
@@ -1333,7 +1185,7 @@ namespace kessen2
             return b && b->kind == Json::Str ? b->s : std::string();
         }
 
-        const char *kDllNames[] = {"kessen2_game.dll", "kessen2_overlays.dll", "kessen2_audit.dll"};
+        const char *kDllNames[] = {"k1_game.dll"};
 
         // ---------------------------------------------------------------- the build
         struct Builder
@@ -1366,6 +1218,8 @@ namespace kessen2
                 // back (clang's CPATH & co., lld-link's LINK and _LINK_).
                 const std::wstring env = clangEnvironment();
                 std::string why;
+                // The identity is taken before anything is read, so every input below is at least as new as it.
+                const std::string startIdentity = identity(p, bootShaWanted(p));
                 if (!checkCompiler(p, why, true))
                     fail(kBuildMissingTools, why);
                 Overrides ov;
@@ -1374,9 +1228,8 @@ namespace kessen2
                 Json manifest;
                 if (!parseJson(p.rows() / "manifest.json", manifest))
                     fail(kBuildMissingTools, "compiler\\rows\\manifest.json is unreadable");
-                const Json *bootWant = manifest.get("boot_elf_sha256"), *ovlWant = manifest.get("overlay_files_sha256"),
-                           *rowsWant = manifest.get("rows_sha256");
-                if (!bootWant || !ovlWant || !rowsWant || ovlWant->kind != Json::Obj || rowsWant->kind != Json::Obj)
+                const Json *bootWant = manifest.get("boot_elf_sha256"), *rowsWant = manifest.get("rows_sha256");
+                if (!bootWant || !rowsWant || bootWant->kind != Json::Str || rowsWant->kind != Json::Obj)
                     fail(kBuildMissingTools, "compiler\\rows\\manifest.json is incomplete");
                 for (const auto &r : rowsWant->o)
                     if (r.second.kind != Json::Str || sha256File(p.rows() / fs::u8path(r.first)) != r.second.s)
@@ -1391,59 +1244,27 @@ namespace kessen2
                 std::vector<IsoEntry> root;
                 if (!isoRoot(f, imageSize, root))
                     fail(kBuildWrongDisc, "This file is not a PlayStation 2 disc image (.iso): " + u8(iso));
-                const IsoEntry *elfE = nullptr, *bnsE = nullptr;
+                const IsoEntry *elfE = nullptr;
                 for (const auto &e : root)
-                {
-                    if (!e.dir && _stricmp(e.name.c_str(), "SLUS_202.75") == 0)
+                    if (!e.dir && _stricmp(e.name.c_str(), "SLUS_200.98") == 0)
                         elfE = &e;
-                    if (!e.dir && _stricmp(e.name.c_str(), "LINKDATA.BNS") == 0)
-                        bnsE = &e;
-                }
-                const std::string wrongDisc = "This is not the US Kessen II disc (SLUS-20275). Kessen II PC needs a "
+                const std::string wrongDisc = "This is not the US Kessen disc (SLUS-20098). Kessen I PC needs a "
                                               "disc image of the US release.";
-                if (!elfE || !bnsE || elfE->size > (64u << 20))
+                if (!elfE || elfE->size > (64u << 20))
                     fail(kBuildWrongDisc, wrongDisc);
                 std::vector<uint8_t> boot(elfE->size);
                 f.clear();
                 f.seekg(uint64_t(elfE->lba) * kSector);
                 if (!f.read(reinterpret_cast<char *>(boot.data()), std::streamsize(boot.size())))
-                    fail(kBuildWrongDisc, "The disc image could not be read (SLUS_202.75).");
+                    fail(kBuildWrongDisc, "The disc image could not be read (SLUS_200.98).");
                 const std::string bootSha = sha256(boot);
                 if (bootSha != bootWant->s)
                     fail(kBuildWrongDisc, wrongDisc + " (its boot program differs from the US release's)");
-                std::vector<Overlay> overlays;
-                if (!scanOverlays(f, *bnsE, *ovlWant, stop, overlays, why))
-                {
-                    checkStop();
-                    fail(kBuildWrongDisc, wrongDisc + " (" + why + ")");
-                }
-                const Overlay *app = nullptr;
-                for (const Overlay &o : overlays)
-                    if (o.file == "001_app.bin")
-                        app = &o;
-                if (!app)
-                    fail(kBuildWrongDisc, wrongDisc);
-                // The overlay sets: the committed row files ovl/NNN.csv, in tag order.
-                std::vector<std::pair<std::string, const Overlay *>> sets;
-                for (const auto &r : rowsWant->o)
-                {
-                    if (r.first.size() != 11 || r.first.rfind("ovl/", 0) != 0)
-                        continue;
-                    const std::string tag = r.first.substr(4, 3);
-                    const Overlay *ov2 = nullptr;
-                    for (const Overlay &o : overlays)
-                        if (o.index == uint32_t(std::stoul(tag)))
-                            ov2 = &o;
-                    if (!ov2)
-                        fail(kBuildMissingTools, "rows for overlay " + tag + " but no such overlay on the disc");
-                    sets.emplace_back(tag, ov2);
-                }
-                std::sort(sets.begin(), sets.end(), [](auto &a, auto &b) { return a.first < b.first; });
                 checkStop();
 
                 // A tree left by a killed build must not count against the free space (the lock is ours here).
                 fs::remove_all(p.tmp, ec);
-                // Disk space: the sources (~0.5 GB), objects and DLLs; ask for 2 GB.
+                // Disk space: the sources (~0.5 GB), objects and the DLL; ask for 2 GB.
                 ULARGE_INTEGER freeBytes{};
                 if (GetDiskFreeSpaceExW(exeDir().c_str(), &freeBytes, nullptr, nullptr) &&
                     freeBytes.QuadPart < (2ull << 30))
@@ -1456,35 +1277,35 @@ namespace kessen2
                 fs::remove(p.code / "built.txt", ec);
                 if (fs::exists(p.code / "built.txt"))
                     fail(kBuildFailed, "Could not replace " + u8(p.code / "built.txt") + " (is the game still running?)");
-                // (2) combined ELFs
+                // (2) the boot program as the analyzer's input
                 rep.step(0.02, "Preparing the game's code");
                 tmpMine = true; // from here on the temporary folder is this build's (cleaned up on failure)
                 fs::remove_all(p.tmp, ec);
                 if (fs::exists(p.tmp))
                     fail(kBuildFailed, "Could not clear " + u8(p.tmp) + " (is another program using it?)");
-                const fs::path gen = p.tmp / "gen", ana = p.tmp / "ana", elfs = p.tmp / "elf", logs = p.tmp / "logs";
-                for (const fs::path &d : {gen, ana, elfs, logs, p.tmp / "obj"})
+                const fs::path gen = p.tmp / "gen", ana = p.tmp / "ana", logs = p.tmp / "logs";
+                for (const fs::path &d : {gen, ana, logs, p.tmp / "obj"})
                     fs::create_directories(d, ec);
                 if (!fs::is_directory(logs))
                     fail(kBuildFailed, "Could not write to " + u8(p.tmp));
-                std::vector<uint8_t> resElf;
-                if (!combineElf(boot, {app}, resElf, why))
-                    fail(kBuildFailed, why);
-                const fs::path resElfPath = ana / "SLUS_202.75.app.elf";
-                if (!writeAll(resElfPath, resElf.data(), resElf.size()))
-                    fail(kBuildFailed, "Could not write " + u8(resElfPath));
+                // The file is named k1.elf as in tools/run-pipeline.sh (the analyzer writes the name into a comment).
+                if (!writeAll(ana / "k1.elf", boot.data(), boot.size()))
+                    fail(kBuildFailed, "Could not write " + u8(ana / "k1.elf"));
 
                 // (3) analyzer, resident config
                 rep.step(0.03, "Analysing the game's code");
-                if (run(job, {p.analyzer().wstring(), L"SLUS_202.75.app.elf", L"kessen2_analyzer.toml"}, ana,
-                        logs / "analyzer.log", &env, stop) != 0)
+                if (run(job, {p.analyzer().wstring(), L"k1.elf", L"kessen1_analyzer.toml"}, ana, logs / "analyzer.log", &env,
+                        stop) != 0)
                 {
                     checkStop();
                     fail(kBuildFailed, "The analyzer failed: see logs\\build-game-code.log");
                 }
-                std::string analyzerToml, config, rowsText;
-                if (!readAll(ana / "kessen2_analyzer.toml", analyzerToml))
+                std::string analyzerToml, config, rowsText, jumpTables, jumpTablesHeuristic;
+                if (!readAll(ana / "kessen1_analyzer.toml", analyzerToml))
                     fail(kBuildFailed, "The analyzer wrote no config");
+                if (!readAll(p.rows() / "jumptables.toml", jumpTables) ||
+                    !readAll(p.rows() / "jumptables_heuristic.toml", jumpTablesHeuristic))
+                    fail(kBuildMissingTools, "compiler\\rows\\jumptables*.toml is missing");
                 std::set<uint32_t> starts;
                 if (!readAll(p.rows() / "resident.csv", rowsText))
                     fail(kBuildMissingTools, "compiler\\rows\\resident.csv is missing");
@@ -1504,14 +1325,14 @@ namespace kessen2
                 fs::copy_file(p.rows() / "resident.csv", ana / "resident.csv", fs::copy_options::overwrite_existing, ec);
                 if (ec)
                     fail(kBuildFailed, "Could not copy the function rows");
-                if (!residentConfig(analyzerToml, "../ana/SLUS_202.75.app.elf", "../ana/resident.csv", ".", resElf, ov,
-                                    starts, config, why))
+                if (!residentConfig(analyzerToml, "../ana/k1.elf", "../ana/resident.csv", ".", boot, ov, starts, jumpTables,
+                                    jumpTablesHeuristic, config, why))
                     fail(kBuildFailed, "The resident config could not be made: " + why);
-                if (!writeAll(ana / "kessen2.toml", config))
+                if (!writeAll(ana / "kessen1.toml", config))
                     fail(kBuildFailed, "Could not write the resident config");
                 checkStop();
 
-                // (3b) recompile: the resident set and every overlay set, in parallel
+                // (3b) recompile
                 const unsigned cores = std::max(2u, std::thread::hardware_concurrency());
                 MEMORYSTATUSEX mem{sizeof mem};
                 GlobalMemoryStatusEx(&mem);
@@ -1519,127 +1340,29 @@ namespace kessen2
                 const unsigned jobs = std::max(1u, std::min(cores - 1, unsigned(mem.ullAvailPhys / (600ull << 20))));
                 rep.line("[build] cores " + std::to_string(cores) + ", available memory " +
                          std::to_string(mem.ullAvailPhys >> 20) + " MB, jobs " + std::to_string(jobs));
-                // The audit set's rows and config, beside the resident ELF it reads.
-                size_t auditRows = 0;
-                {
-                    std::string rows;
-                    if (!readAll(p.rows() / "audit.csv", rows))
-                        fail(kBuildMissingTools, "compiler\\rows\\audit.csv is missing");
-                    for (const std::string &l : splitLines(rows))
-                        auditRows += !l.empty() && l != "Name,Start,End,Size";
-                    fs::copy_file(p.rows() / "audit.csv", ana / "audit.csv", fs::copy_options::overwrite_existing, ec);
-                    if (ec || !writeAll(ana / "audit.toml", auditConfig()))
-                        fail(kBuildFailed, "Could not write the audit set's config");
-                    fs::create_directories(gen / "audit", ec);
-                }
-                const size_t nRecomp = sets.size() + 2;
-                std::atomic<size_t> recompDone{0};
+                rep.step(0.04, "Translating the game's code");
                 std::mutex failMu;
                 std::string firstFail;
-                parallel(nRecomp, jobs, stop, [&](size_t i) {
+                {
                     std::string w;
-                    bool ok = false;
-                    if (i == 0)
+                    const int rc = run(job, {p.recomp().wstring(), L"../ana/kessen1.toml"}, gen,
+                                       logs / "recomp-resident.log", &env, stop);
+                    checkStop();
+                    if (rc != 0 || !recompOk(logs / "recomp-resident.log", gen, w))
                     {
-                        const int rc = run(job, {p.recomp().wstring(), L"../ana/kessen2.toml"}, gen,
-                                           logs / "recomp-resident.log", &env, stop);
-                        ok = rc == 0 && recompOk(logs / "recomp-resident.log", gen, w);
                         if (rc != 0)
                             w = "exit code " + std::to_string(rc);
+                        rep.line("[build] resident set: " + w);
+                        fail(kBuildFailed, "The game code could not be built (resident set: " + w +
+                                               "): see logs\\build-game-code.log");
                     }
-                    else if (i == 1)
-                    {
-                        const fs::path out = gen / "audit", log = logs / "recomp-audit.log";
-                        const int rc = run(job, {p.recomp().wstring(), L"../../ana/audit.toml"}, out, log, &env, stop);
-                        ok = rc == 0 && recompOk(log, out, w);
-                        if (rc != 0)
-                            w = "exit code " + std::to_string(rc);
-                        std::string text;
-                        readAll(log, text);
-                        if (ok && text.find("recompiled: " + std::to_string(auditRows) + ", stubs: 0") == std::string::npos)
-                            ok = false, w = "not every audited function was recompiled";
-                    }
-                    else
-                    {
-                        const auto &[tag, o] = sets[i - 2];
-                        std::vector<uint8_t> e;
-                        const fs::path elfDir = elfs / tag, out = gen / "ovl" / tag;
-                        std::error_code ec2;
-                        fs::create_directories(elfDir, ec2);
-                        fs::create_directories(out, ec2);
-                        const fs::path elfPath = elfDir / ("SLUS_202.75.ovl" + tag + ".elf");
-                        if (!combineElf(boot, {app, o}, e, w) || !writeAll(elfPath, e.data(), e.size()))
-                            w = "combined ELF: " + w;
-                        else
-                        {
-                            // Relative ASCII paths from the set's output folder (gen/ovl/NNN), as for the resident set.
-                            const std::string up = "../../../elf/" + tag + "/";
-                            const fs::path cfg = elfDir / "overlay.toml";
-                            std::error_code ec3;
-                            fs::copy_file(p.rows() / "ovl" / (tag + ".csv"), elfDir / "overlay.csv",
-                                          fs::copy_options::overwrite_existing, ec3);
-                            if (ec3 || !writeAll(cfg, overlayConfig(*o, tag, up + "SLUS_202.75.ovl" + tag + ".elf",
-                                                                    up + "overlay.csv", ".")))
-                                w = "could not write its config";
-                            else
-                            {
-                                const fs::path log = logs / ("recomp-ovl" + tag + ".log");
-                                const int rc = run(job, {p.recomp().wstring(), fs::u8path(up + "overlay.toml").wstring()},
-                                                   out, log, &env, stop);
-                                ok = rc == 0 && recompOk(log, out, w);
-                                if (rc != 0)
-                                    w = "exit code " + std::to_string(rc);
-                            }
-                        }
-                        fs::remove(elfPath, ec2);
-                    }
-                    if (!ok && !stop)
-                    {
-                        std::lock_guard<std::mutex> lock(failMu);
-                        if (firstFail.empty())
-                            firstFail = (i == 0   ? std::string("resident set")
-                                         : i == 1 ? std::string("audit set")
-                                                  : "overlay set " + sets[i - 2].first) +
-                                        ": " + w;
-                        stop = true; // ends the others
-                    }
-                    const size_t d = ++recompDone;
-                    rep.step(0.04 + 0.11 * double(d) / double(nRecomp),
-                             "Translating the game's code (" + std::to_string(d) + " of " + std::to_string(nRecomp) + ")");
-                });
-                if (!firstFail.empty())
-                {
-                    rep.line("[build] " + firstFail);
-                    fail(kBuildFailed, "The game code could not be built (" + firstFail +
-                                           "): see logs\\build-game-code.log");
                 }
-                checkStop();
-                // (4) the overlay registry
-                {
-                    std::vector<const Overlay *> regSets;
-                    for (const auto &s : sets)
-                        regSets.push_back(s.second);
-                    if (!writeAll(gen / "ovl" / "overlay_registry.cpp", registryText(regSets)))
-                        fail(kBuildFailed, "Could not write the overlay registry");
-                }
+                rep.step(0.15, "Translated the game's code");
 
-                // (5) unity batches and clang (build_game_clang.py sets() and build(), dll mode)
-                struct Set
-                {
-                    std::string name, dll;
-                    std::vector<fs::path> files;
-                    std::vector<fs::path> extra;
-                };
-                std::vector<Set> all;
-                {
-                    Set r{"resident", "kessen2_game", sortedCpp(gen), {gen}};
-                    r.files.push_back(p.guest() / "ps2_guest_probe.cpp");
-                    all.push_back(r);
-                    for (const auto &s : sets)
-                        all.push_back({s.first, "kessen2_overlays", sortedCpp(gen / "ovl" / s.first), {gen / "ovl" / s.first}});
-                    all.push_back({"registry", "kessen2_overlays", {gen / "ovl" / "overlay_registry.cpp"}, {p.include()}});
-                    all.push_back({"audit", "kessen2_audit", sortedCpp(gen / "audit"), {gen / "audit"}});
-                }
+                // (5) unity batches and clang (tools/k1_build_clang.py --dll)
+                const std::vector<fs::path> files = sortedCpp(gen);
+                if (files.size() < 1000)
+                    fail(kBuildFailed, "The recompiler wrote only " + std::to_string(files.size()) + " files");
                 const std::vector<std::string> flags = compileFlags(p);
                 const fs::path objroot = p.tmp / "obj";
                 struct CJob
@@ -1648,37 +1371,27 @@ namespace kessen2
                     fs::path obj;
                 };
                 std::vector<CJob> cjobs;
-                std::map<std::string, std::vector<fs::path>> dllObjs;
-                std::vector<std::string> dllOrder;
-                for (const Set &s : all)
+                std::vector<fs::path> objs;
+                for (size_t b = 0; b < files.size(); b += kBatch)
                 {
-                    const fs::path od = objroot / s.name;
-                    fs::create_directories(od, ec);
-                    if (std::find(dllOrder.begin(), dllOrder.end(), s.dll) == dllOrder.end())
-                        dllOrder.push_back(s.dll);
-                    for (size_t b = 0; b < s.files.size(); b += kBatch)
-                    {
-                        char nm[32];
-                        std::snprintf(nm, sizeof nm, "batch%04zu", b / kBatch);
-                        const fs::path src = od / (std::string(nm) + ".cpp"), obj = od / (std::string(nm) + ".obj");
-                        std::string text;
-                        for (size_t k = b; k < std::min(s.files.size(), b + kBatch); ++k)
-                            text += "#include \"" + fwd(s.files[k]) + "\"\n";
-                        if (!writeAll(src, text))
-                            fail(kBuildFailed, "Could not write " + u8(src));
-                        CJob j;
-                        j.cmd.push_back(p.clang().wstring());
-                        for (const auto &fl : flags)
-                            j.cmd.push_back(fs::u8path(fl).wstring());
-                        j.cmd.insert(j.cmd.end(), {L"-c", src.wstring(), L"-o", obj.wstring()});
-                        for (const fs::path &x : s.extra)
-                            j.cmd.push_back(L"-I" + x.wstring());
-                        j.cmd.push_back(L"-I" + gen.wstring());
-                        j.cmd.push_back(L"-I" + p.include().wstring());
-                        j.obj = obj;
-                        cjobs.push_back(std::move(j));
-                        dllObjs[s.dll].push_back(obj);
-                    }
+                    char nm[32];
+                    std::snprintf(nm, sizeof nm, "batch%04zu", b / kBatch);
+                    const fs::path src = objroot / (std::string(nm) + ".cpp"), obj = objroot / (std::string(nm) + ".obj");
+                    std::string text;
+                    for (size_t k = b; k < std::min(files.size(), b + kBatch); ++k)
+                        text += "#include \"" + fwd(files[k]) + "\"\n";
+                    if (!writeAll(src, text))
+                        fail(kBuildFailed, "Could not write " + u8(src));
+                    CJob j;
+                    j.cmd.push_back(p.clang().wstring());
+                    for (const auto &fl : flags)
+                        j.cmd.push_back(fs::u8path(fl).wstring());
+                    j.cmd.insert(j.cmd.end(), {L"-c", src.wstring(), L"-o", obj.wstring()});
+                    j.cmd.push_back(L"-I" + gen.wstring());
+                    j.cmd.push_back(L"-I" + p.include().wstring());
+                    j.obj = obj;
+                    cjobs.push_back(std::move(j));
+                    objs.push_back(obj);
                 }
                 std::atomic<size_t> cdone{0};
                 rep.line("[build] " + std::to_string(cjobs.size()) + " batches");
@@ -1693,8 +1406,7 @@ namespace kessen2
                         std::lock_guard<std::mutex> lock(failMu);
                         if (firstFail.empty())
                         {
-                            firstFail = "compiling " + u8(cjobs[i].obj.parent_path().filename()) + "/" +
-                                        u8(cjobs[i].obj.filename()) + " failed (exit " + std::to_string(rc) + ")";
+                            firstFail = "compiling " + u8(cjobs[i].obj.filename()) + " failed (exit " + std::to_string(rc) + ")";
                             rep.line(text.substr(0, 4000));
                         }
                         stop = true;
@@ -1711,7 +1423,7 @@ namespace kessen2
                 }
                 checkStop();
 
-                // (6) support object and the links
+                // (6) support object and the link
                 rep.step(0.95, "Linking the game's code");
                 const fs::path support = objroot / "ps2_guest_dll_support.obj";
                 {
@@ -1726,48 +1438,42 @@ namespace kessen2
                         fail(kBuildFailed, "The game code could not be built (support object): see logs\\build-game-code.log");
                     }
                 }
-                for (const std::string &dll : dllOrder)
+                std::vector<fs::path> scan = objs;
+                scan.push_back(support); // the linker takes the support object too
+                for (const fs::path &o : scan)
                 {
-                    for (const fs::path &o : dllObjs[dll])
-                    {
-                        std::string text;
-                        readAll(o, text);
-                        if (text.find(".CRT$XC") != std::string::npos)
-                            fail(kBuildFailed, u8(o.filename()) + " has a static initialiser");
-                    }
-                    const fs::path linked = objroot / (dll + ".dll"), rsp = objroot / (dll + ".rsp");
+                    std::string text;
+                    if (!readAll(o, text))
+                        fail(kBuildFailed, "Could not read " + u8(o.filename()));
+                    if (text.find(".CRT$XC") != std::string::npos)
+                        fail(kBuildFailed, u8(o.filename()) + " has a static initialiser");
+                }
+                {
+                    const fs::path linked = objroot / "k1_game.dll", rsp = objroot / "k1_game.rsp";
                     std::string r;
-                    for (size_t k = 0; k < dllObjs[dll].size(); ++k)
-                        r += (k ? "\n" : "") + std::string("\"") + u8(dllObjs[dll][k]) + "\"";
+                    for (size_t k = 0; k < objs.size(); ++k)
+                        r += (k ? "\n" : "") + std::string("\"") + u8(objs[k]) + "\"";
                     if (!writeAll(rsp, r))
                         fail(kBuildFailed, "Could not write " + u8(rsp));
                     const int rc = run(job,
                                        {p.lld().wstring(), L"-dll", L"-noentry", L"-nodefaultlib", L"-machine:x64",
-                                        L"-Brepro", L"-out:" + linked.wstring(),
-                                        L"-implib:" + (objroot / (dll + ".lib")).wstring(), support.wstring(),
-                                        L"@" + rsp.wstring()},
-                                       p.tmp, logs / ("link-" + dll + ".log"), &env, stop);
+                                        L"-Brepro", L"-out:" + linked.wstring(), L"-implib:" + (objroot / "k1_game.lib").wstring(),
+                                        support.wstring(), L"@" + rsp.wstring()},
+                                       p.tmp, logs / "link-k1_game.log", &env, stop);
                     checkStop();
                     if (rc != 0)
-                        fail(kBuildFailed, "The game code could not be linked (" + dll + "): see logs\\build-game-code.log");
-                    std::map<std::string, bool> exports;
-                    if (dll == "kessen2_game")
-                        exports = {{"k2RegisterResident", true}, {"k2_guest_probe", true}};
-                    else if (dll == "kessen2_audit")
-                        exports = {{"k2RegisterAudit", true}};
-                    else
-                    {
-                        exports["k2OverlaySets"] = false;
-                        for (const auto &s : sets)
-                            exports["k2RegisterOvl" + s.first] = true;
-                    }
-                    const std::string problem = checkDll(linked, exports);
+                        fail(kBuildFailed, "The game code could not be linked: see logs\\build-game-code.log");
+                    const std::string problem = checkDll(linked, {{"k1RegisterResident", true}});
                     if (!problem.empty())
-                        fail(kBuildFailed, dll + ".dll: " + problem);
+                        fail(kBuildFailed, "k1_game.dll: " + problem);
                 }
 
-                // (7) into place, built.txt last
-                std::string built = identity(p, bootSha);
+                // (7) into place, built.txt last. The compiler folder must still be what the build started with (an
+                // update while this ran would otherwise stamp mixed inputs as current).
+                if (!checkCompiler(p, why, true) || identity(p, bootSha) != startIdentity)
+                    fail(kBuildMissingTools, "compiler\\ changed while the game code was being built: start the game again");
+                checkStop(); // Cancel up to here installs nothing
+                std::string built = startIdentity;
                 for (const char *name : kDllNames)
                 {
                     const fs::path from = objroot / name, to = p.code / name;
@@ -1781,11 +1487,11 @@ namespace kessen2
                         fail(kBuildFailed, "Could not read back " + std::string(name) + " in " + u8(p.code));
                     built += std::string("dll=") + name + " " + h + "\n";
                 }
-                // The developer build's DLL hashes (compiler\expected_dlls.txt): the same bytes prove this PC built
+                // The developer build's DLL hash (compiler\expected_dlls.txt): the same bytes prove this PC built
                 // exactly the tested code. A difference is reported, not refused (the code came from the same checked
                 // inputs; only the bytes are untested).
                 {
-                    std::string expected, line;
+                    std::string expected;
                     int matched = 0, listed = 0;
                     std::set<std::string> seen;
                     if (readAll(p.compiler / "expected_dlls.txt", expected))
@@ -1799,9 +1505,9 @@ namespace kessen2
                             matched += built.find(want) != std::string::npos;
                         }
                     if (listed == int(std::size(kDllNames)) && matched == listed)
-                        rep.line("[build] the game DLLs are byte-identical to the developer build (tested code)");
+                        rep.line("[build] the game DLL is byte-identical to the developer build (tested code)");
                     else
-                        rep.line("[build] WARNING: the game DLLs differ from the developer build (" +
+                        rep.line("[build] WARNING: the game DLL differs from the developer build (" +
                                  std::to_string(matched) + " of " + std::to_string(listed) +
                                  " identical): please include this log in a bug report");
                 }
@@ -1864,7 +1570,7 @@ namespace kessen2
             Reporter rep;
             rep.progress = progress;
             rep.log.open(exeDir() / "logs" / "build-game-code.log", std::ios::trunc);
-            rep.line("[build] Kessen II PC " K2_VERSION ": building the game code from " + u8(iso));
+            rep.line("[build] Kessen I PC " K2_VERSION ": building the game code from " + u8(iso));
             Builder b{p, rep, stop};
             int code = kBuildOk;
             try
@@ -1892,19 +1598,34 @@ namespace kessen2
                 rep.line("[build] FAILED (" + std::to_string(code) + "): " + message);
                 // Keep the folder's logs in the log file, then remove the half-built tree (unless kept). Only a tree
                 // this attempt made: a refused disc never touches what an earlier build left.
-                if (b.tmpMine && fs::is_directory(p.tmp / "logs"))
-                    for (const auto &e : fs::directory_iterator(p.tmp / "logs", ec))
-                    {
-                        std::string t;
-                        if (readAll(e.path(), t) && !t.empty())
-                            rep.line("---- " + u8(e.path().filename()) + " (last 3000 bytes)\n" +
-                                     t.substr(t.size() > 3000 ? t.size() - 3000 : 0));
-                    }
-                if (b.tmpMine && !GetEnvironmentVariableW(L"K2_BUILD_KEEP", nullptr, 0))
-                    fs::remove_all(p.tmp, ec);
+                try // cleanup must never throw out of the worker (an unreadable logs folder, a bad file name)
+                {
+                    std::error_code ec3;
+                    if (b.tmpMine && fs::is_directory(p.tmp / "logs", ec3))
+                        for (const auto &e : fs::directory_iterator(p.tmp / "logs", ec3))
+                        {
+                            std::string t;
+                            if (readAll(e.path(), t) && !t.empty())
+                                rep.line("---- " + u8(e.path().filename()) + " (last 3000 bytes)\n" +
+                                         t.substr(t.size() > 3000 ? t.size() - 3000 : 0));
+                        }
+                    if (b.tmpMine && !GetEnvironmentVariableW(L"K2_BUILD_KEEP", nullptr, 0))
+                        fs::remove_all(p.tmp, ec3);
+                }
+                catch (...)
+                {
+                }
             }
             return code;
         }
+    }
+
+    bool playerGameCode()
+    {
+        // A folder with a compiler\ folder, or one that has built its code here, is a player folder: a damaged compiler\
+        // (manifest.txt gone) is then reported, not mistaken for a developer folder.
+        std::error_code ec;
+        return fs::is_directory(exeDir() / "compiler", ec) || fs::is_regular_file(gameCodeDir() / "built.txt", ec);
     }
 
     bool gameCodeCurrent(std::string &why)
@@ -1940,7 +1661,7 @@ namespace kessen2
         switch (code)
         {
         case kBuildOk: return {};
-        case kBuildWrongDisc: return "This is not the US Kessen II disc (SLUS-20275).";
+        case kBuildWrongDisc: return "This is not the US Kessen disc (SLUS-20098).";
         case kBuildNoSpace: return "Not enough disk space to build the game code (about 2 GB needed).";
         case kBuildCancelled: return "Building the game code was stopped. It starts again the next time you play.";
         case kBuildBusy: return "The game code is already being built.";
@@ -2091,7 +1812,7 @@ namespace kessen2
         const int w = 520, h = 170;
         RECT work{};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        state.wnd = CreateWindowExW(0, wc.lpszClassName, L"Kessen II PC", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        state.wnd = CreateWindowExW(0, wc.lpszClassName, L"Kessen I PC", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
                                     (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, nullptr,
                                     nullptr, inst, nullptr);
         if (!state.wnd)
@@ -2129,7 +1850,7 @@ namespace kessen2
         if (rc2 != kBuildOk && rc2 != kBuildCancelled)
         {
             const std::string text = message.empty() ? buildGameCodeMessage(rc2) : message;
-            MessageBoxW(nullptr, wide(text).c_str(), L"Kessen II PC", MB_OK | MB_ICONERROR);
+            MessageBoxW(nullptr, wide(text).c_str(), L"Kessen I PC", MB_OK | MB_ICONERROR);
         }
         std::cout << "[kessen2] game code build: " << (rc2 == kBuildOk ? "done" : message) << std::endl;
         return rc2;
@@ -2150,7 +1871,7 @@ namespace kessen2
         {
             std::wcerr << L"[kessen2] " << cpuTooOldText() << std::endl;
             if (!GetEnvironmentVariableW(L"K2_NO_MESSAGE_BOX", nullptr, 0))
-                MessageBoxW(nullptr, cpuTooOldText(), L"Kessen II PC", MB_OK | MB_ICONERROR);
+                MessageBoxW(nullptr, cpuTooOldText(), L"Kessen I PC", MB_OK | MB_ICONERROR);
         }
         return ok;
     }

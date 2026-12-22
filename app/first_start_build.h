@@ -1,6 +1,6 @@
-// The game code is built on the player's PC from their own disc (docs/first-start-build.md, step 3): the recompiler,
-// clang and lld-link shipped in compiler\ turn the disc's code into game\code\kessen2_game.dll and
-// kessen2_overlays.dll once, the first time the game starts.
+// The game code is built on the player's PC from their own disc (docs/first-start-build-k1.md): the recompiler,
+// clang and lld-link shipped in compiler\ turn the disc's code into game\code\k1_game.dll once, the first time the
+// game starts.
 #pragma once
 
 #include <filesystem>
@@ -13,12 +13,16 @@ namespace kessen2
     {
         kBuildOk = 0,
         kBuildFailed = 20,      // something went wrong building: logs\build-game-code.log says what
-        kBuildWrongDisc = 21,   // not the US Kessen II disc (SLUS-20275), or not a disc image
+        kBuildWrongDisc = 21,   // not the US Kessen disc (SLUS-20098), or not a disc image
         kBuildNoSpace = 22,     // not enough free disk space
         kBuildCancelled = 23,   // the player pressed Cancel
         kBuildBusy = 24,        // another build is running in this folder
         kBuildMissingTools = 25 // compiler\ is missing or damaged: unpack the release again
     };
+
+    // True when this folder carries the compiler (compiler\manifest.txt): the game code is built here from the disc.
+    // False in a developer folder, whose game\code\k1_game.dll the build tools stage.
+    bool playerGameCode();
 
     // True when game\code holds DLLs this exe and its compiler\ folder built and they are unchanged (~0.1 s).
     // `why` says what is missing or different when it returns false.

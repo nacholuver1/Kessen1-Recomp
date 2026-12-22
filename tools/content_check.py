@@ -11,6 +11,7 @@ Exit 0 = clean, 1 = blocked, 2 = usage or git error. Fails closed: what cannot b
 Adapted from Kessen II tools/content-check.sh. It recognises known shapes; it cannot prove a file is clean.
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -29,6 +30,52 @@ FOLDERS = re.compile(r"(^|/)(game|generated|out|mc0|mc1|textures|movies|screensh
 ANALYSIS_OK = {"analysis/recomp_overrides.json", "analysis/k1_extra_targets.txt"}
 WORK_OK = re.compile(r"^work/([^/]+\.(ps1|sh|py|bat)|s44\.txt|b0/[^/]+\.bat)$")
 
+# Function rows and jump tables the player-side build needs (analysis/rows/, shipped as compiler/rows/): addresses and names
+# only, user-approved route 2026-12-21 (as Kessen II's rows, 2026-12-11). Every line must match its schema exactly.
+ROWS_FILES = {"resident.csv", "jumptables.toml", "jumptables_heuristic.toml", "manifest.json"}
+ROW_LINE = re.compile(rb"[A-Za-z0-9_.@]+,0x[0-9A-Fa-f]{8},0x[0-9A-Fa-f]{8},[0-9]+")
+JT_LINES = [re.compile(x) for x in (rb"# K1 jump tables recovered by tools/k1_jumptables\.py \([A-Za-z0-9 :=,.-]{1,120}\)", rb"\[jump_tables\]",
+            rb"\[\[jump_tables\.table\]\]", rb'address = "0x[0-9A-F]{8}"', rb"base_register = [0-9]+", rb"entries = \[", rb"\]",
+            rb'  \{ index = [0-9]+, target = "0x[0-9A-F]{8}" \},')]
+
+
+def _no_duplicates(pairs):
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        raise ValueError("duplicate key")
+    return d
+
+
+def check_rows(base, data):
+    """Reason to block a file under analysis/rows or compiler/rows, or None when it is exactly a row-file shape."""
+    lines = data.replace(b"\r\n", b"\n").split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    if base == "manifest.json":
+        try:
+            m = json.loads(data, object_pairs_hook=_no_duplicates)
+        except ValueError:
+            return "rows manifest is not JSON"
+        ok = isinstance(m, dict) and set(m) == {"format", "game", "boot_elf_sha256", "rows_sha256"} and \
+            type(m["format"]) is int and m["format"] == 1 and isinstance(m["game"], str) and \
+            isinstance(m["boot_elf_sha256"], str) and isinstance(m["rows_sha256"], dict) and \
+            all(isinstance(v, str) for v in m["rows_sha256"].values()) and \
+            re.fullmatch(r"[A-Za-z0-9 ()-]{1,60}", m["game"]) and \
+            set(m["rows_sha256"]) == ROWS_FILES - {"manifest.json"} and \
+            re.fullmatch(r"[0-9a-f]{64}", str(m["boot_elf_sha256"])) and isinstance(m["rows_sha256"], dict) and \
+            all(re.fullmatch(r"[0-9a-f]{64}", str(v)) and k in ROWS_FILES for k, v in m["rows_sha256"].items())
+        return None if ok else "rows manifest has an unexpected shape"
+    if base == "resident.csv":
+        if not lines or lines[0] != b"Name,Start,End,Size" or not all(ROW_LINE.fullmatch(l) for l in lines[1:]):
+            return "function-row file does not match the Name,Start,End,Size schema"
+        return None
+    if base in ("jumptables.toml", "jumptables_heuristic.toml"):
+        if not all(any(r.fullmatch(l) for r in JT_LINES) for l in lines):
+            return "jump-table file does not match the schema"
+        return None
+    return "unexpected file in rows"
+
+
 # Patterns are assembled so that this script does not match itself.
 MARKERS = [b"PS2_GUEST_" + b"FACADE", b"g_ps2Recompiled" + b"FunctionTable[", b"K1-GENERATED" + b"-CODE"]
 GEN_INSN = re.compile(rb"^[ \t]*// 0x[0-9a-f]{5,8}" + rb": 0x[0-9a-f]{1,8} ", re.MULTILINE)
@@ -42,6 +89,15 @@ def check(name, data, folder_mode, allow):
     path = name.replace("\\", "/").lower()
     base = path.rsplit("/", 1)[-1]
     ext = base.rsplit(".", 1)[-1] if "." in base else ""
+    if re.search(r"(^|/)(analysis|compiler)/rows/", path) or path.startswith("rows/"):
+        if base not in ROWS_FILES or "/" in path.split("rows/", 1)[1]:
+            return "unexpected file in rows"
+        why = check_rows(base, data)
+        if why:
+            return why
+        if not data.isascii() or b"\0" in data:
+            return "rows file is not plain ASCII text"
+        # fall through: the size, marker and generated-code checks below apply to rows files too
     if NAMES.search(base):
         return "named like game data or generated code"
     if ext in GAME_EXT:
@@ -49,7 +105,7 @@ def check(name, data, folder_mode, allow):
     if not folder_mode:
         if FOLDERS.search(path):
             return "inside a game-data, generated or output folder"
-        if path.startswith("analysis/") and path not in ANALYSIS_OK:
+        if path.startswith("analysis/") and path not in ANALYSIS_OK and not path.startswith("analysis/rows/"):
             return "analysis/ file not on the allowed list"
         if path.startswith("work/") and not WORK_OK.match(path):
             return "work/ file that is not a test or build script"
@@ -62,7 +118,10 @@ def check(name, data, folder_mode, allow):
         return None
     if len(data) > MAX_BYTES:
         return "larger than 5 MB (%d bytes)" % len(data)
-    if any(m in data for m in MARKERS):
+    # The runtime's own guest header defines the facade macro the generated code uses: it holds the marker, not game code.
+    # The runtime's guest header holds the facade macro name and nothing else: only that marker is exempt.
+    exempt = MARKERS[0] if (folder_mode and path == "compiler/include/ps2_guest_abi.h") else None
+    if any(m in data for m in MARKERS if m != exempt):
         return "contains a generated-code marker"
     if GEN_INSN.search(data):
         return "looks like PS2Recomp generated code (per-instruction comments)"
@@ -111,15 +170,24 @@ def git_files(repo, staged):
 def folder_files(roots):
     for root in roots:
         if os.path.isfile(root):
-            yield os.path.basename(root), root
+            parent = os.path.basename(os.path.dirname(os.path.abspath(root)))
+            # a single rows file keeps its folder name, or check_rows() would never see it
+            yield ("rows/" if parent.lower() == "rows" else "") + os.path.basename(root), root
             continue
         if not os.path.isdir(root):
             yield root, None
             continue
-        for d, _dirs, files in os.walk(root):
+        def _fail(e):
+            raise e  # an unreadable folder must not drop out of the check
+        prefix = "rows/" if os.path.basename(os.path.abspath(root)).lower() == "rows" else ""
+        for d, _dirs, files in os.walk(root, onerror=_fail):
+            for sub in _dirs:
+                if os.path.islink(os.path.join(d, sub)):
+                    _fail(OSError("a linked folder is never scanned or shipped: " + os.path.join(d, sub)))
             for f in files:
                 full = os.path.join(d, f)
-                yield os.path.relpath(full, root).replace("\\", "/"), full
+                # scanning the rows folder itself keeps its name, or check_rows() would never see its files
+                yield prefix + os.path.relpath(full, root).replace("\\", "/"), full
 
 
 def read(path):

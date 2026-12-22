@@ -15,8 +15,8 @@ user says.
 ## Still open before a release
 - [ ] **FUNDING.yml** (`buy_me_a_coffee: nacholuver1`, a commit of that file only): after the repo is public and the first release is out.
 - [ ] Version: `project(Kessen1PC VERSION 0.0.1)` in CMakeLists -> 1.0.0, shown in launcher and log.
-- [ ] Packaging script (none yet; Kessen II's is `tools/package-release.py`): zip with `kessen1.exe`, DLLs, `recomplauncher.json` at the top, LICENSE, notices, README, no `kessen1.ini`, no game data. Asset names `Kessen1PC-<ver>-Windows-x64.zip`.
-- [ ] First-start decision: Kessen I has no first-start game-code build today (the game code is `game\code\k1_game.dll` built from the repo). A public zip cannot ship generated code (content rule), so this needs the Kessen II route (player's PC builds it from their disc) or a source-only release. DECISION FOR THE USER.
+- [~] Packaging script: `tools/package-release.py` written 2026-12-21 (adapted from Kessen II; allowlist, refuses game code, content check over the unpacked zip, `compiler\` with manifest and LLVM licence). Not yet run on a real zip: see `docs/first-start-build-k1.md` (Log).
+- [~] First-start game-code build (the user chose the Kessen II route on 2026-12-21): plan and pass criteria in `docs/first-start-build-k1.md`; code written (`app/first_start_build.cpp`, `main.cpp`, `updater.cpp`), tests P1-P8 not finished. Needs the user's OK to commit `analysis/rows/` (function rows and jump tables: addresses and names only).
 - [ ] Toolkit patch re-save (CLAUDE.md: the exact command is not recorded) and a public fork carrying the pinned PS2Recomp commit.
 - [ ] `recomplauncher.json` re-check (below), `python -I work\check_manifest.py`.
 - [ ] VERSIONINFO resource in the exe (`app/kessen2.rc.in` exists: rename or confirm it labels Kessen I), then VirusTotal on the exact release exe (`tools\release_checks.ps1 -Zip ... -VirusTotal`).

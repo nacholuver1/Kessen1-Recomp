@@ -1,0 +1,10 @@
+{
+ "format": 1,
+ "game": "Kessen (USA) SLUS-20098",
+ "boot_elf_sha256": "0646190ab5991efbc76e7a346b9802cbbaac0f35b3a90e0dd113ec3cbbc7b53f",
+ "rows_sha256": {
+  "jumptables.toml": "81c0969f26eed4983e6eb43f8416f650c499b5ebefa2df584901d1f21d2960e6",
+  "jumptables_heuristic.toml": "12da0b14d85913f433b34819a1fd6875e21c786c2d97947bde07125971dad985",
+  "resident.csv": "d803bdbfd65fdc2e5afff41d3ee14071ee636ea54be621b366f34351128a5a5a"
+ }
+}

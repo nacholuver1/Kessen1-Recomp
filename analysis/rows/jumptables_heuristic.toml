@@ -1,0 +1,273 @@
+# K1 jump tables recovered by tools/k1_jumptables.py (UNBOUNDED switches: extent = run of text pointers clipped at the next table)
+[jump_tables]
+[[jump_tables.table]]
+address = "0x00455CD0"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002040B0" },
+  { index = 1, target = "0x002040D0" },
+  { index = 2, target = "0x002040B0" },
+  { index = 3, target = "0x002040B0" },
+  { index = 4, target = "0x002040F0" },
+  { index = 5, target = "0x0020411C" },
+  { index = 6, target = "0x002040F0" },
+  { index = 7, target = "0x002040F0" },
+  { index = 8, target = "0x002040B0" },
+  { index = 9, target = "0x002040B0" },
+]
+[[jump_tables.table]]
+address = "0x00455D00"
+base_register = 0
+entries = [
+  { index = 0, target = "0x00204334" },
+  { index = 1, target = "0x00204354" },
+  { index = 2, target = "0x00204334" },
+  { index = 3, target = "0x00204334" },
+  { index = 4, target = "0x00204374" },
+  { index = 5, target = "0x002043A0" },
+  { index = 6, target = "0x00204374" },
+  { index = 7, target = "0x00204374" },
+  { index = 8, target = "0x00204334" },
+  { index = 9, target = "0x00204334" },
+]
+[[jump_tables.table]]
+address = "0x00455D30"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002044B0" },
+  { index = 1, target = "0x002044BC" },
+  { index = 2, target = "0x002044B0" },
+  { index = 3, target = "0x002044B0" },
+  { index = 4, target = "0x002044C8" },
+  { index = 5, target = "0x002044D0" },
+  { index = 6, target = "0x002044C8" },
+  { index = 7, target = "0x002044C8" },
+  { index = 8, target = "0x002044B0" },
+  { index = 9, target = "0x002044B0" },
+]
+[[jump_tables.table]]
+address = "0x00455D60"
+base_register = 0
+entries = [
+  { index = 0, target = "0x00204C2C" },
+  { index = 1, target = "0x00204C2C" },
+  { index = 2, target = "0x00204C2C" },
+  { index = 3, target = "0x00204C2C" },
+  { index = 4, target = "0x00204C3C" },
+  { index = 5, target = "0x00204C3C" },
+  { index = 6, target = "0x00204C3C" },
+  { index = 7, target = "0x00204C3C" },
+  { index = 8, target = "0x00204C2C" },
+  { index = 9, target = "0x00204C2C" },
+]
+[[jump_tables.table]]
+address = "0x004A2E70"
+base_register = 0
+entries = [
+  { index = 0, target = "0x0026A0C0" },
+  { index = 1, target = "0x0026A0C0" },
+  { index = 2, target = "0x0026A0E4" },
+  { index = 3, target = "0x0026A10C" },
+  { index = 4, target = "0x0026A124" },
+]
+[[jump_tables.table]]
+address = "0x004A38E0"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002804EC" },
+  { index = 1, target = "0x0028062C" },
+  { index = 2, target = "0x0028062C" },
+  { index = 3, target = "0x0028051C" },
+  { index = 4, target = "0x0028051C" },
+  { index = 5, target = "0x00280404" },
+  { index = 6, target = "0x0028054C" },
+  { index = 7, target = "0x0028057C" },
+  { index = 8, target = "0x002805CC" },
+  { index = 9, target = "0x002805D4" },
+  { index = 10, target = "0x0028060C" },
+  { index = 11, target = "0x0028062C" },
+  { index = 12, target = "0x002805E4" },
+  { index = 13, target = "0x0028062C" },
+  { index = 14, target = "0x0028062C" },
+  { index = 15, target = "0x0028062C" },
+  { index = 16, target = "0x0028062C" },
+  { index = 17, target = "0x0028062C" },
+  { index = 18, target = "0x0028062C" },
+  { index = 19, target = "0x0028062C" },
+  { index = 20, target = "0x0028062C" },
+  { index = 21, target = "0x0028062C" },
+  { index = 22, target = "0x0028060C" },
+]
+[[jump_tables.table]]
+address = "0x004A3A70"
+base_register = 0
+entries = [
+  { index = 0, target = "0x00280F3C" },
+  { index = 1, target = "0x00280F3C" },
+  { index = 2, target = "0x00281064" },
+  { index = 3, target = "0x00280F3C" },
+  { index = 4, target = "0x002811CC" },
+  { index = 5, target = "0x002811CC" },
+  { index = 6, target = "0x00281064" },
+  { index = 7, target = "0x002811CC" },
+  { index = 8, target = "0x00281064" },
+  { index = 9, target = "0x00281150" },
+  { index = 10, target = "0x002811CC" },
+]
+[[jump_tables.table]]
+address = "0x004A3E40"
+base_register = 0
+entries = [
+  { index = 0, target = "0x0028D120" },
+  { index = 1, target = "0x0028D128" },
+  { index = 2, target = "0x0028D120" },
+  { index = 3, target = "0x0028D128" },
+  { index = 4, target = "0x0028D120" },
+  { index = 5, target = "0x0028D128" },
+  { index = 6, target = "0x0028D120" },
+  { index = 7, target = "0x0028D128" },
+  { index = 8, target = "0x0028D120" },
+  { index = 9, target = "0x0028D128" },
+  { index = 10, target = "0x0028D128" },
+  { index = 11, target = "0x0028D128" },
+  { index = 12, target = "0x0028D128" },
+]
+[[jump_tables.table]]
+address = "0x004A6050"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002C5098" },
+  { index = 1, target = "0x002C50AC" },
+  { index = 2, target = "0x002C50C0" },
+  { index = 3, target = "0x002C5110" },
+  { index = 4, target = "0x002C5110" },
+  { index = 5, target = "0x002C5110" },
+  { index = 6, target = "0x002C50D8" },
+  { index = 7, target = "0x002C50EC" },
+  { index = 8, target = "0x002C5100" },
+]
+[[jump_tables.table]]
+address = "0x004A6080"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002C5154" },
+  { index = 1, target = "0x002C5164" },
+  { index = 2, target = "0x002C5174" },
+  { index = 3, target = "0x002C5260" },
+  { index = 4, target = "0x002C5260" },
+  { index = 5, target = "0x002C5260" },
+  { index = 6, target = "0x002C5184" },
+  { index = 7, target = "0x002C5194" },
+  { index = 8, target = "0x002C51A4" },
+  { index = 9, target = "0x002C5260" },
+  { index = 10, target = "0x002C5260" },
+  { index = 11, target = "0x002C5260" },
+  { index = 12, target = "0x002C5260" },
+  { index = 13, target = "0x002C5260" },
+  { index = 14, target = "0x002C5260" },
+  { index = 15, target = "0x002C5260" },
+  { index = 16, target = "0x002C5260" },
+  { index = 17, target = "0x002C5260" },
+  { index = 18, target = "0x002C5260" },
+  { index = 19, target = "0x002C5260" },
+  { index = 20, target = "0x002C5260" },
+  { index = 21, target = "0x002C5260" },
+  { index = 22, target = "0x002C5260" },
+  { index = 23, target = "0x002C5260" },
+  { index = 24, target = "0x002C5260" },
+  { index = 25, target = "0x002C5260" },
+  { index = 26, target = "0x002C5260" },
+  { index = 27, target = "0x002C5260" },
+  { index = 28, target = "0x002C51B4" },
+  { index = 29, target = "0x002C51E8" },
+  { index = 30, target = "0x002C5260" },
+  { index = 31, target = "0x002C5260" },
+  { index = 32, target = "0x002C5260" },
+  { index = 33, target = "0x002C5260" },
+  { index = 34, target = "0x002C5234" },
+  { index = 35, target = "0x002C5260" },
+  { index = 36, target = "0x002C5250" },
+]
+[[jump_tables.table]]
+address = "0x004A65C0"
+base_register = 0
+entries = [
+  { index = 0, target = "0x002D053C" },
+  { index = 1, target = "0x002D0564" },
+  { index = 2, target = "0x002D058C" },
+  { index = 3, target = "0x002D05B4" },
+  { index = 4, target = "0x002D05DC" },
+  { index = 5, target = "0x002D05F4" },
+  { index = 6, target = "0x002D0618" },
+  { index = 7, target = "0x002D0638" },
+]
+[[jump_tables.table]]
+address = "0x004A8D70"
+base_register = 0
+entries = [
+  { index = 0, target = "0x003131AC" },
+  { index = 1, target = "0x00313330" },
+  { index = 2, target = "0x003131D0" },
+  { index = 3, target = "0x00313220" },
+  { index = 4, target = "0x0031327C" },
+  { index = 5, target = "0x00313294" },
+  { index = 6, target = "0x003132AC" },
+  { index = 7, target = "0x003132AC" },
+  { index = 8, target = "0x00313220" },
+  { index = 9, target = "0x003131AC" },
+]
+[[jump_tables.table]]
+address = "0x004AAC80"
+base_register = 0
+entries = [
+  { index = 0, target = "0x0033AD10" },
+  { index = 1, target = "0x0033AD18" },
+  { index = 2, target = "0x0033AD20" },
+  { index = 3, target = "0x0033AD64" },
+  { index = 4, target = "0x0033ADC8" },
+  { index = 5, target = "0x0033ADE0" },
+  { index = 6, target = "0x0033ADF8" },
+  { index = 7, target = "0x0033AE14" },
+  { index = 8, target = "0x0033AF70" },
+  { index = 9, target = "0x0033B0D0" },
+  { index = 10, target = "0x0033B124" },
+  { index = 11, target = "0x0033B17C" },
+  { index = 12, target = "0x0033B188" },
+  { index = 13, target = "0x0033B4E4" },
+  { index = 14, target = "0x0033B4F0" },
+  { index = 15, target = "0x0033B508" },
+  { index = 16, target = "0x0033B514" },
+  { index = 17, target = "0x0033B538" },
+  { index = 18, target = "0x0033B544" },
+  { index = 19, target = "0x0033B568" },
+]
+[[jump_tables.table]]
+address = "0x004AB330"
+base_register = 0
+entries = [
+  { index = 0, target = "0x00347884" },
+  { index = 1, target = "0x0034792C" },
+  { index = 2, target = "0x003478A8" },
+  { index = 3, target = "0x0034792C" },
+  { index = 4, target = "0x003478D8" },
+  { index = 5, target = "0x003478D8" },
+  { index = 6, target = "0x003478D8" },
+  { index = 7, target = "0x003478F0" },
+  { index = 8, target = "0x0034792C" },
+  { index = 9, target = "0x0034792C" },
+]
+[[jump_tables.table]]
+address = "0x004ABF60"
+base_register = 0
+entries = [
+  { index = 0, target = "0x003520B4" },
+  { index = 1, target = "0x00352244" },
+  { index = 2, target = "0x003520D8" },
+  { index = 3, target = "0x00352134" },
+  { index = 4, target = "0x00352190" },
+  { index = 5, target = "0x003521A8" },
+  { index = 6, target = "0x003521C0" },
+  { index = 7, target = "0x003521C0" },
+  { index = 8, target = "0x00352134" },
+  { index = 9, target = "0x003520B4" },
+]

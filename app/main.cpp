@@ -37,6 +37,7 @@
 #include "probes.h"
 #include "vu1_microvu.h"
 #include "runtime/ee_scheduler.h"
+#include "first_start_build.h"
 #include "hd_pictures.h"
 #include "hd_movies.h"
 #include "screenshots.h"
@@ -112,7 +113,8 @@ namespace
         bool hdMoviesFlag = false;         // --hd-movies given
         bool checkHdMovies = false;        // --check-hd-movies: print whether a complete HD movies pack is present, then exit
         bool buildHdMovies = false;        // --build-hd-movies: make the HD movies pack from the disc, then exit
-        bool prepare = false;              // --prepare (RecompLauncher): nothing to build in K1 beyond the options it adds
+        bool prepare = false;              // --prepare (RecompLauncher): the game code first, then the options it adds
+        bool buildGameCode = false;        // --build-game-code: build game\code from the disc, then exit
         bool updateFlag = false;           // --no-update-check / --check-updates given (RecompLauncher passes --no-update-check)
         bool findDisc = false;             // --find-disc
         bool overwriteSave = false;        // --overwrite (with --import-card)
@@ -362,6 +364,8 @@ namespace
                 opt.buildHdTextures = true;
             else if (a == "--prepare")
                 opt.prepare = true;
+            else if (a == "--build-game-code")
+                opt.buildGameCode = true;
             else if (a == "--import-card")
             {
                 const char *v = next();
@@ -462,7 +466,7 @@ namespace
                              "[--vu1 microvu|pcsx2interp|interp] [--gs pcsx2|cpu (default pcsx2)] [--spu2 toolkit|pcsx2] [--input SCRIPT] [--record FILE] [--replay FILE] "
                              "[--shots-dir <folder> [--shot-every N]] | [--launcher|--no-launcher] [--no-update-check] [--check-updates on|off] [--card-backup on|off] "
                              "[--button-icons auto|playstation|xbox|original] [--battle-hud original|sharp] [--dithering original|off] [--hd-pictures off|plain|ai|on] [--hd-movies off|on] | "
-                             "--build-hd-pictures [--hd-pictures plain|ai] [--iso <disc.iso>] | --build-hd-textures [--iso <disc.iso>] | --build-hd-movies [--iso <disc.iso>] | --check-hd-movies | --prepare | "
+                             "--build-hd-pictures [--hd-pictures plain|ai] [--iso <disc.iso>] | --build-hd-textures [--iso <disc.iso>] | --build-hd-movies [--iso <disc.iso>] | --check-hd-movies | --build-game-code [--iso <disc.iso>] | --prepare | "
                              "--find-disc | --import-card <card.ps2|save.psu> [--overwrite]\n";
                 return false;
             }
@@ -564,6 +568,44 @@ int main(int argc, char *argv[])
     kessen2::wide2d::setEnabled(false); // K2's HUD rectangles: not for K1
 
     // ---- item 8a: the HD Pictures step (a helper run: "progress <0-1> <text>" lines, exit 0 done / 1 failed / 2 no disc) ----
+    // ---- the game code first (docs/first-start-build-k1.md), before every helper step: "progress 1 Already built" when it is
+    // current. A developer folder (no compiler\ and no built.txt) holds the DLL the build tools made: nothing to build there.
+    if (opt.buildGameCode || opt.prepare)
+    {
+        if (!kessen2::playerGameCode())
+        {
+            if (opt.buildGameCode)
+            {
+                std::cout << "progress 1 This folder has no compiler: nothing to build" << std::endl;
+                return 0;
+            }
+        }
+        else
+        {
+            if (!opt.isoGiven)
+            {
+                std::filesystem::path found;
+                std::string how;
+                std::vector<std::string> notes;
+                if (!kessen2::findDisc(kessen2::readRememberedIso(), found, how, notes))
+                {
+                    for (const std::string &n : notes)
+                        std::cout << n << std::endl;
+                    std::cout << "The disc image was not found: give it with --iso <disc.iso>." << std::endl;
+                    return kessen2::kBuildWrongDisc;
+                }
+                opt.iso = found;
+            }
+            if (!std::filesystem::is_regular_file(opt.iso, ec))
+            {
+                std::cout << "The disc image was not found: " << u8(opt.iso) << std::endl;
+                return kessen2::kBuildWrongDisc;
+            }
+            const int buildRc = kessen2::buildGameCodeConsole(opt.iso);
+            if (buildRc != kessen2::kBuildOk || opt.buildGameCode)
+                return buildRc;
+        }
+    }
     if (opt.testHdJobStop) // test only: the launcher's job path (start the step as a child, force-stop it after K1_HD_TEST_JOB_STOP_MS)
     {
         const char *ms = std::getenv("K1_HD_TEST_JOB_STOP_MS");
@@ -893,6 +935,19 @@ int main(int argc, char *argv[])
         // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.
         kessen2::installSpu2(opt.spu2);
         {
+            // First start (or new compiler files): build game\code from the disc, with a window for players. A developer
+            // folder (no compiler\) loads the DLL the build tools staged.
+            if (std::string why; kessen2::playerGameCode() && !kessen2::gameCodeCurrent(why))
+            {
+                std::cout << "[kessen1] building the game code: " << why << std::endl;
+                const bool testRun2 = opt.seconds > 0 || opt.replay || kessen2::hasInputScript();
+                const int buildRc = testRun2 ? kessen2::buildGameCodeConsole(opt.iso) : kessen2::buildGameCodeWindow(opt.iso);
+                if (buildRc != kessen2::kBuildOk)
+                {
+                    std::cerr << "[kessen1] " << kessen2::buildGameCodeMessage(buildRc) << std::endl;
+                    return buildRc;
+                }
+            }
             std::string gameCodeError;
             if (!kessen2::loadGameCode(gameCodeError))
             {
