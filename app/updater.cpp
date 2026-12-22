@@ -1,5 +1,6 @@
-// NOT REVIEWED/TESTED FOR RELEASE: see work/review/item4-result.md findings 3-4 before enabling
-// (check_updates must stay off by default).
+// Status 2026-12-21: file swap and cleanup hardened (nine further Codex rounds ended with accepted edge cases only, see
+// docs/first-start-build-k1.md), local round trip and real HTTPS download + SHA-256 pin tested. Not yet run against a
+// published release of this project: check_updates stays off by default until then.
 #include "updater.h"
 #include "portable_fetch.h"
 

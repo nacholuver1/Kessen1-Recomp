@@ -3,6 +3,11 @@
 DRAFT: written 2026-12-21 from this project's `external/*/VENDORED.txt` and from the sibling Kessen II PC notices,
 which carry the same components. Before a release, check each licence file in the actual build (see CLAUDE.md).
 
+Checked 2026-12-21 against the tree: licence files are present for PS2Recomp, kzgs/kzvu/kzspu2 (GPL-3.0), PCSX2 (`COPYING.GPLv3`),
+raylib, Dear ImGui and rlImGui (`external/_deps`). Still to do before a release: the xxHash licence file was not found in the tree,
+`external/ffmpeg/licenses` holds only SDL2 (ship the FFmpeg LGPL-2.1 text and the build's source offer), and the release folder
+must carry each licence text next to the exe.
+
 ## PS2Recomp
 - Source: https://github.com/ran-j/PS2Recomp (fork: https://github.com/nacholuver1/PS2Recomp)
 - License: GPL-3.0. Use: static recompiler and runtime. Our changes: `patches/ps2recomp-k1-on-a7e07ff.patch` and `b*.patch`
