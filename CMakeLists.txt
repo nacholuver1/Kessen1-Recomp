@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.24) # LINK_LIBRARY:WHOLE_ARCHIVE
 if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE); build with --config Release")
 endif()
-project(Kessen1PC VERSION 1.0.0 LANGUAGES C CXX)
+project(Kessen1PC VERSION 1.1.0 LANGUAGES C CXX)
 if(MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro /OPT:NOICF")
 endif()

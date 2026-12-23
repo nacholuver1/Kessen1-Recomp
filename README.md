@@ -11,7 +11,7 @@ recompiling the game's executable with [PS2Recomp](https://github.com/ran-j/PS2R
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status: released (1.0.0).** Download the Windows zip from the [Releases](https://github.com/nacholuver1/Kessen1-Recomp/releases) page.
+> **Status: released (1.1.0).** Download the Windows zip from the [Releases](https://github.com/nacholuver1/Kessen1-Recomp/releases) page.
 > You need your own US disc image; the first start builds the game code on your PC (about 5 minutes). Known issues are in the release notes.
 
 ## Features
@@ -53,6 +53,8 @@ minutes the first-start build took, battle frame rate, sound clean or not.
 - Flag banners and the intro stills are not in the HD texture set.
 - A slow opening movie was seen once while the PC was busy with another heavy program.
 - The PCSX2 sound chip option is silent in this game; the default sound is used.
+- HD movies: the Koei logo at the start can switch briefly between the upscaled and the original picture. Brief audio
+  hiccups were counted during the opening in test runs; the cause is not yet known.
 
 ## Building
 Needs Visual Studio 2022, CMake and the PS2Recomp toolchain. Read `CLAUDE.md` first: it lists the hard rules (no game
