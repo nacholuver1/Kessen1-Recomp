@@ -1,13 +1,14 @@
-// HD Movies (opt-in, item 7): the player's own PC makes sharpened 2x copies of the game's 124 pre-rendered movies from their disc, and
-// the game draws them over the originals. Nothing made is shipped or committed (derived game data). Rule (user): no drastic
-// changes, it must still look like a PS2 game; the original is always selectable (setting off). Filters only, no AI model.
+// HD Movies (opt-in, item 7): the player's own PC makes AI-upscaled 2x copies of the game's 124 pre-rendered movies from their disc,
+// and the game shows them in place of the originals. Nothing made is shipped or committed (derived game data). Rule (user): no
+// drastic changes, it must still look like a PS2 game (back-projection pulls every AI frame onto its source frame); the original is
+// always selectable (setting off). Which picture is on screen is known exactly (hd_tag.h), so no brightness matching.
 //
 //   hd_movies = off | on   (setting; --hd-movies on|off for one run)
 //   Making them: `kessen1 --build-hd-movies [--iso <disc>]`, or the launcher's HD Movies row (runs that as a child process).
-//     Each movie goes through FFmpeg (see kFilter in hd_movies.cpp: deblock, lanczos x2, contrast-adaptive sharpening; a
-//     deinterlace only for a movie FFmpeg's idet filter flags as interlaced) into <exe dir>\movies\hd\<first disc sector>.mp4 (H.264,
-//     Windows' own encoder). movies\hd\done.txt marks a complete pack. FFmpeg (LGPL build n7.1-241205, SHA-256 pinned, the only
-//     download) is unpacked into <exe dir>\tools\ffmpeg; for tests K1_FFMPEG_DIR names an existing copy (no download).
+//     Each movie: FFmpeg decodes it (deinterlaced only if its idet filter says so), Real-ESRGAN (realesr-animevideov3 x2) upscales
+//     it, FFmpeg back-projects and encodes it into <exe dir>\movies\hd\<first disc sector>.mp4 (H.264, Windows' own encoder).
+//     movies\hd\done.txt marks a complete pack. Downloads, both SHA-256 pinned: FFmpeg (LGPL build n7.1-241205) into
+//     <exe dir>\tools\ffmpeg and Real-ESRGAN ncnn Vulkan (the HD Pictures pin) into <exe dir>\tools\realesrgan. Takes hours.
 //   Playing them (hd_movies_play.cpp): see hdMoviesDraw.
 #pragma once
 

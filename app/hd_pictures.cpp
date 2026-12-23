@@ -61,7 +61,7 @@ namespace kessen2
         fs::path toolsDir()
         {
             if (const wchar_t *v = _wgetenv(L"K1_REALESRGAN_DIR"); v && *v) // tests: an existing unpacked copy, no download
-                return fs::path(std::wstring(v));
+                return fs::absolute(fs::path(std::wstring(v))); // tools may run in another folder
             return exeDir() / "tools" / "realesrgan";
         }
         bool usingEnvTool() { const wchar_t *v = _wgetenv(L"K1_REALESRGAN_DIR"); return v && *v; }
@@ -207,7 +207,7 @@ namespace kessen2
         // pin is checked on the finished file BEFORE anything is unpacked (a mismatch deletes the file and nothing is used), and
         // the TLS check stays on. Unpacked beside the real folder and renamed in whole: a stopped run leaves nothing that
         // looks installed. K1_HD_PICTURES_TEST_URL (a file:// or http:// address) replaces only the address, never the pin.
-        bool getUpscaler(std::string &why)
+        bool getUpscaler(std::string &why, std::atomic<bool> &stop, void (*tell)(const std::string &))
         {
             std::error_code ec;
             if (toolComplete(toolsDir()))
@@ -225,30 +225,30 @@ namespace kessen2
                 why = m;
                 return false;
             };
-            say("Downloading Real-ESRGAN (45 MB)");
+            tell("Downloading Real-ESRGAN (45 MB)");
             std::string err;
             FetchOptions fo;
-            fo.stop = &g_stop;
+            fo.stop = &stop;
             fo.maxBytes = 200ull << 20; // the real file is 45 MB
             fo.totalTimeoutMs = kDownloadTimeoutMs;
             fo.userAgent = "Kessen1PC";
             std::string url = kEsrganUrl;
             if (const char *t = std::getenv("K1_HD_PICTURES_TEST_URL"); t && *t)
                 url = t, fo.allowTestUrls = true; // the pin below still applies
-            fo.progress = [lastMb = ~0ull](uint64_t got, uint64_t total) mutable
+            fo.progress = [tell, lastMb = ~0ull](uint64_t got, uint64_t total) mutable
             {
                 const uint64_t mb = got >> 20;
                 if (mb != lastMb && total && (mb % 4 == 0 || got == total))
                 {
                     lastMb = mb;
-                    say("Downloading Real-ESRGAN (" + std::to_string(mb) + " of " + std::to_string(total >> 20) + " MB)");
+                    tell("Downloading Real-ESRGAN (" + std::to_string(mb) + " of " + std::to_string(total >> 20) + " MB)");
                 }
             };
             if (!httpDownload(url, zip, kEsrganSha256, err, fo))
                 return bad("Could not download Real-ESRGAN: " + err);
-            say("Unpacking Real-ESRGAN");
+            tell("Unpacking Real-ESRGAN");
             fs::create_directories(part, ec);
-            if (!unzipTo(zip, part, err, 1ull << 30, &g_stop, 5 * 60 * 1000) || !toolComplete(part))
+            if (!unzipTo(zip, part, err, 1ull << 30, &stop, 5 * 60 * 1000) || !toolComplete(part))
                 return bad("Could not unpack Real-ESRGAN: " + (err.empty() ? std::string("files missing") : err));
             // One run publishes at a time, so none removes what another has just put there.
             Handle publish(CreateMutexW(nullptr, FALSE, L"Local\\Kessen1HdUpscaler"));
@@ -988,6 +988,12 @@ namespace kessen2
 #include "hd_battle.inl"
     }
 
+    bool hdUpscalerGet(std::atomic<bool> &stop, void (*tell)(const std::string &), std::string &why, fs::path &dir)
+    {
+        dir = toolsDir();
+        return getUpscaler(why, stop, tell);
+    }
+
     fs::path hdPicturesDir() { return exeDir() / "textures" / "SLUS-20098"; }
     bool hdPicturesModeValid(const std::string &m) { return m == "off" || m == "plain" || m == "ai"; }
 
@@ -1120,7 +1126,7 @@ namespace kessen2
         {
             progress(0.02, "Getting the AI upscaler");
             std::string why;
-            if (!getUpscaler(why))
+            if (!getUpscaler(why, g_stop, &say))
             {
                 if (g_stop)
                     return fail("Stopped.");

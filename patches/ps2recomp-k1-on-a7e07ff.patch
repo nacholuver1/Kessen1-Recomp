@@ -1,4 +1,4 @@
-diff --git b/ps2xIOP/include/ps2x/iop/iop_observer.h b/ps2xIOP/include/ps2x/iop/iop_observer.h
+diff --git a/ps2xIOP/include/ps2x/iop/iop_observer.h b/ps2xIOP/include/ps2x/iop/iop_observer.h
 new file mode 100644
 index 0000000..7498025
 --- /dev/null
@@ -283,7 +283,7 @@ index 48fdb14..3ea33b8 100644
  
      private:
          struct Handler
-diff --git b/ps2xIOP/src/emulator/imports/iop_timer_counter.h b/ps2xIOP/src/emulator/imports/iop_timer_counter.h
+diff --git a/ps2xIOP/src/emulator/imports/iop_timer_counter.h b/ps2xIOP/src/emulator/imports/iop_timer_counter.h
 new file mode 100644
 index 0000000..c2c6621
 --- /dev/null
@@ -1481,7 +1481,7 @@ index ed04852..43374b1 100644
  
          setReturnS32(ctx, 0);
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
-index de2889e..f7e2f0c 100644
+index de2889e..4a8f1a6 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
 @@ -1,3 +1,5 @@
@@ -1490,7 +1490,19 @@ index de2889e..f7e2f0c 100644
  #include "Common.h"
  #include "MPEG.h"
  #include "runtime/ee_scheduler.h"
-@@ -2160,23 +2162,10 @@ namespace ps2_stubs
+@@ -38,6 +40,11 @@ uint64_t ps2MpegLastPicture() { return g_mpegLastPicture.load(std::memory_order_
+ //   uint32_t ps2MpegPictureHeight();
+ static std::atomic<uint32_t> g_mpegPictureHeight{0};
+ uint32_t ps2MpegPictureHeight() { return g_mpegPictureHeight.load(std::memory_order_relaxed); }
++// A host that wants every picture's pixels as it is written into the game's buffer (to recognise it again in video
++// memory). Called on the game thread; null (the default) costs one load. Declared by its users:
++//   void ps2SetMpegPictureObserver(void (*)(uint64_t picture, const uint8_t *rgba, uint32_t width, uint32_t height));
++static std::atomic<void (*)(uint64_t, const uint8_t *, uint32_t, uint32_t)> g_mpegPictureObserver{nullptr};
++void ps2SetMpegPictureObserver(void (*observer)(uint64_t, const uint8_t *, uint32_t, uint32_t)) { g_mpegPictureObserver.store(observer); }
+ 
+ namespace ps2_stubs
+ {
+@@ -2160,23 +2167,10 @@ namespace ps2_stubs
  
      void sceMpegClearRefBuff(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -1517,7 +1529,7 @@ index de2889e..f7e2f0c 100644
          setReturnU32(ctx, 1u);
      }
  
-@@ -2282,14 +2271,6 @@ namespace ps2_stubs
+@@ -2282,14 +2276,6 @@ namespace ps2_stubs
          mpegGuestWrite32(rdram, uVar3 + 0x94, 0xFFFFFFFFu);
          mpegGuestWrite32(rdram, uVar3 + 0x98, 0xFFFFFFFFu);
  
@@ -1532,7 +1544,7 @@ index de2889e..f7e2f0c 100644
          uint32_t setDynamicRet = a1_init;
          if (uint8_t *p = getMemPtr(rdram, puVar4 + 8))
              setDynamicRet = *reinterpret_cast<uint32_t *>(p);
-@@ -2466,6 +2447,13 @@ namespace ps2_stubs
+@@ -2466,6 +2452,13 @@ namespace ps2_stubs
  
                          // Refused: hand this packet, and what follows it in this call, back.
                          ++call->callbacksRefused;
@@ -1546,7 +1558,7 @@ index de2889e..f7e2f0c 100644
                          if (mpegEndLog())
                          {
                              static uint64_t s_refusals = 0u;
-@@ -2558,6 +2546,14 @@ namespace ps2_stubs
+@@ -2558,6 +2551,14 @@ namespace ps2_stubs
                  call->traceIdx = ring ? g_mpeg_stub_state.demuxRingTraceCount++ : g_mpeg_stub_state.demuxPssTraceCount++;
              }
  
@@ -1561,7 +1573,7 @@ index de2889e..f7e2f0c 100644
              if (backpressured)
              {
                  if (call->traceIdx < 32u)
-@@ -2743,6 +2739,13 @@ namespace ps2_stubs
+@@ -2743,6 +2744,13 @@ namespace ps2_stubs
      void sceMpegGetPicture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
          g_mpegPictures.fetch_add(1u, std::memory_order_relaxed);
@@ -1575,7 +1587,19 @@ index de2889e..f7e2f0c 100644
          getMpegPicture(rdram, ctx, runtime, true, true);
      }
  
-@@ -3084,7 +3087,6 @@ namespace ps2_stubs
+@@ -2961,6 +2969,11 @@ namespace ps2_stubs
+         if (haveFrame)
+         {
+             writeDecodedFrameToGuest(rdram, imageAddr, frame);
++            if (auto *observer = g_mpegPictureObserver.load(std::memory_order_relaxed); observer && !frame.rgba.empty())
++            {
++                observer(g_mpegLastPicture.load(std::memory_order_relaxed), frame.rgba.data(), static_cast<uint32_t>(frame.width),
++                         static_cast<uint32_t>(frame.height));
++            }
+         }
+         else if (frameCount == 0u)
+         {
+@@ -3084,7 +3097,6 @@ namespace ps2_stubs
          mpegGuestWrite32(rdram, param_1 + 0x08, 0u);
          mpegGuestWrite32(rdram, inner + 0x80, 0xFFFFFFFFu);
          mpegGuestWrite32(rdram, inner + 0xAC, 0u);

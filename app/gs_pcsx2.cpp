@@ -18,6 +18,8 @@
 // The register layout, the NTSC SMODE1/SYNCV fallbacks and the skip-unchanged-frames rule follow
 // KillzoneRecomp's src/kz_gs.cpp (drakolordx7, MIT), written again for this runtime.
 #include "gs_pcsx2.h"
+#include "hd_movies.h"
+#include "hd_tag.h"
 #include "wide2d.h"
 #include "fig_present.h"
 #include "flip_counter.h"
@@ -77,6 +79,23 @@ namespace kessen2
         std::atomic<uint64_t> g_presented{0};
         std::atomic<uint64_t> g_skippedBusy{0};
         std::atomic<uint64_t> g_presentedSeq{0};
+        std::atomic<uint64_t> g_presentedTag{0}, g_frameTag{0}; // movie picture of the last present / of the frame read back (hd_tag.h)
+        // Raised before and after each present is queued: a read-back that overlaps one cannot be matched to a tag.
+        std::atomic<uint64_t> g_tagStarted{0}, g_tagFinished{0};
+
+        // The tag of what the display circuits show: one 640-wide 32-bit buffer from its first pixel, else 0.
+        uint64_t displayedMovieTag()
+        {
+            uint64_t pmode, dispfb1, dispfb2;
+            std::memcpy(&pmode, g_privRegs + 0x000, 8);
+            std::memcpy(&dispfb1, g_privRegs + 0x070, 8);
+            std::memcpy(&dispfb2, g_privRegs + 0x090, 8);
+            if (!(pmode & 3u) || ((pmode & 3u) == 3u && dispfb1 != dispfb2))
+                return 0;
+            const uint64_t fb = (pmode & 2u) ? dispfb2 : dispfb1;
+            const bool plain = ((fb >> 9) & 0x3F) == 10u && ((fb >> 15) & 0x1F) <= 1u && (fb >> 32) == 0u; // FBW, PSM, DBX/DBY
+            return plain ? hdtag::bufferTag(static_cast<uint32_t>(fb) & 0x1FFu) : 0;
+        }
         // PS2X_PERF_LOG: host time the EE thread spends handing packets to kzgs, by PATH.
         bool g_perfLogFn()
         {
@@ -232,6 +251,8 @@ namespace kessen2
         {
             if (path < 1 || path > 3 || sizeBytes < 16u)
                 return;
+            if (hdMoviesActive()) // which movie picture each frame buffer holds (hd_tag.h)
+                hdtag::packet(path, data, sizeBytes);
             if (g_trace)
                 tracePacketWithMark(path, data, sizeBytes);
             data = wide2d::rewrite(path, data, sizeBytes); // widescreen 2D; the trace keeps the game's packet
@@ -265,7 +286,10 @@ namespace kessen2
         }
         bool figPresent(int field)
         {
+            g_tagStarted.fetch_add(1u, std::memory_order_seq_cst);
             const bool ok = kzgsVsyncTry(field, true);
+            g_presentedTag.store(0u, std::memory_order_seq_cst); // an in-between picture is no movie picture
+            g_tagFinished.fetch_add(1u, std::memory_order_seq_cst);
             if (ok)
             {
                 if (picqOn() && kzgsIsOpen())
@@ -379,7 +403,12 @@ namespace kessen2
             // Non-blocking: when the GS thread is behind, this VBlank's present is dropped and the
             // next one shows the newest frame (the packets stay queued). A blocking kzgsVsync stalled
             // the whole EE in KillzoneRecomp (its issue #9).
-            if (!kzgsVsyncTry(field, regsChanged || !g_presentedOnce))
+            g_tagStarted.fetch_add(1u, std::memory_order_seq_cst);
+            const bool queued = kzgsVsyncTry(field, regsChanged || !g_presentedOnce);
+            if (queued && hdMoviesActive())
+                g_presentedTag.store(displayedMovieTag(), std::memory_order_seq_cst);
+            g_tagFinished.fetch_add(1u, std::memory_order_seq_cst);
+            if (!queued)
             {
                 g_skippedBusy.fetch_add(1u, std::memory_order_relaxed);
                 presentLeadStat(false);
@@ -641,7 +670,10 @@ namespace kessen2
         {
             std::lock_guard<std::mutex> lock(g_frameMutex);
             if (picqOn() && picqCopyFrame(rgba, width, height))
+            {
+                g_frameTag.store(0u, std::memory_order_release); // queued pictures are older than the last tag: show the originals
                 return true;
+            }
             const uint64_t seq = g_presentedSeq.load(std::memory_order_acquire);
             if (seq == 0u)
             {
@@ -659,8 +691,21 @@ namespace kessen2
                 int w = 0;
                 int h = 0;
                 const bool scaled = target.first > 0;
-                if ((scaled ? kzgsReadbackScaled(g_frame, w, h, target.first, target.second) : kzgsReadback(g_frame, w, h)) &&
-                    w > 0 && h > 0)
+                // The tag must belong to the pixels read: read again while the game queued a present around the read-back.
+                uint64_t tag = 0;
+                bool read = false;
+                for (int attempt = 0; attempt < 3; ++attempt)
+                {
+                    const uint64_t finished = g_tagFinished.load(std::memory_order_seq_cst);
+                    const uint64_t started = g_tagStarted.load(std::memory_order_seq_cst);
+                    const uint64_t candidate = g_presentedTag.load(std::memory_order_seq_cst);
+                    read = scaled ? kzgsReadbackScaled(g_frame, w, h, target.first, target.second) : kzgsReadback(g_frame, w, h);
+                    const bool stable = started == finished && g_tagStarted.load(std::memory_order_seq_cst) == started;
+                    tag = stable ? candidate : 0;
+                    if (!read || stable || !hdMoviesActive())
+                        break;
+                }
+                if (read && w > 0 && h > 0)
                 {
                     const auto t1 = std::chrono::steady_clock::now();
                     // PS2 alpha is not display alpha (the scaled readback already writes 255).
@@ -671,6 +716,7 @@ namespace kessen2
                     g_frameWidth = static_cast<uint32_t>(w);
                     g_frameHeight = static_cast<uint32_t>(h);
                     g_frameSeq = seq;
+                    g_frameTag.store(tag, std::memory_order_release);
                     g_frameTarget = target;
                     ++g_readbacks;
                     g_readbackSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -821,6 +867,8 @@ namespace kessen2
                   << (hooks.exclusive ? "exclusive" : "CPU GS kept") << ")" << std::endl;
         return true;
     }
+
+    uint64_t gsShownMovieTag() { return g_frameTag.load(std::memory_order_acquire); }
 
     void setGsButtonIcons(int style)
     {

@@ -40,6 +40,8 @@ in xxhash.h) and `licenses/FFmpeg-LGPL-2.1.txt` (the standard text from gnu.org,
 ## Optional steps (run on the player's PC, not shipped)
 - **Real-ESRGAN ncnn Vulkan** (program MIT; ncnn and models BSD-3-Clause), https://github.com/xinntao/Real-ESRGAN,
   downloaded when the player asks, pinned by SHA-256.
+- **FFmpeg** (program, LGPL shared build from System233/ffmpeg-msvc-prebuilt, LGPL-2.1-or-later), downloaded when the
+  player asks for HD movies, pinned by SHA-256.
 
 ## Code and ideas from our other projects
 - Launcher, settings, updater, card import, system-info log block: our own Kessen II PC (GPL-3.0) and Crimson Skies PC (MIT).

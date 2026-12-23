@@ -1,13 +1,13 @@
-// HD Movies in game (see hd_movies.h): the movie's sharpened MP4 is decoded ahead on a thread, and each presented frame is checked against
-// what the game shows before the sharpened one is drawn over it. After Kessen II's app/ai_movies_play.cpp (our own code), with the K1
-// differences: the movies are 640x480 (not 640x352 in a 640x448 frame), a frame's number comes from its PTS (a few movies have gaps in
-// their picture numbers: the runtime counts in 3000-tick steps from the first picture, so does this), and nothing here runs unless
-// main activated it (hd_movies on and a complete pack held under the pack lock).
+// HD Movies in game (see hd_movies.h): the movie's MP4 is decoded ahead on a thread, and when the frame on screen is exactly a movie
+// picture the MP4's picture of the same number is drawn over it. Which picture that is comes from the upload into the frame buffer
+// (hd_tag.h), not from comparing pictures: no lead, no veto, no tint. Anything the game draws itself clears the tag, so its own
+// screens and fades stay as they are.
 //   Which movie: the LBN of the game's last sceCdStStart (fork CD.cpp) names movies\hd\<lbn>.mp4 (the first sector of the PSS on the disc).
-//   Which frame: the number of the last picture the MPEG HLE handed the game (fork MPEG.cpp, from its PTS), and the frames a few either
-//   side of it, compared on a 48 x 27 grid of brightness inside the movie's area; the closest one under the threshold is drawn, else
-//   nothing (the original stays). The game's sound and timing are untouched.
+//   The MP4 holds the whole 640x480 picture (2x); the game shows its middle 448 rows, so those are drawn.
+//   Nothing here runs unless main activated it (hd_movies on and a complete pack held under the pack lock).
 #include "hd_movies.h"
+#include "gs_pcsx2.h"
+#include "hd_tag.h"
 #include "settings.h"
 
 #include "raylib.h"
@@ -39,28 +39,14 @@ extern "C"
 uint32_t ps2CdStreamStartLbn();  // fork, CD.cpp
 uint64_t ps2MpegLastPicture();   // fork, MPEG.cpp: (stream generation << 32) | picture number
 bool ps2PresentedFrame(const uint8_t **rgba, uint32_t *w, uint32_t *h, float *src4, float *dst4); // fork, ps2_runtime.cpp
-uint32_t ps2MpegPictureHeight(); // fork, MPEG.cpp: height of the last picture handed to the game
 
 namespace kessen2
 {
     namespace
     {
-        constexpr int kGridW = 48, kGridH = 27;
-        constexpr int kBehind = 4, kAhead = 6;   // frames kept either side of the game's picture
-        // Mean brightness difference (0-255) of the grid cells still taken as the same frame. Dark, noisy scenes sit near 10-16 (the
-        // sharpener smooths MPEG noise a little); a different shot is far above.
-        constexpr double kMatchLimit = 12.0; // the absolute floor, on the fade-invariant (gain+offset fitted) grid difference
-        constexpr double kPick = 1.0;        // another candidate must beat the number's own by this much to be drawn instead
-        // While a movie keeps matching, a looser limit, so the picture does not flip between sharpened and original on a hard frame (a
-        // flash, heavy noise); a cut to a different shot still lands far above it.
-        constexpr float kFrameW = 640.0f; // the game's display frame is 640 wide at 1x (its height is read from the presented frame)
-
-        // The part of a movie picture a comparison covers, in 0..1 of the picture.
-        struct Region
-        {
-            float x0 = 0.0f, y0 = 0.0f, w = 1.0f, h = 1.0f;
-            bool whole() const { return x0 == 0.0f && y0 == 0.0f && w == 1.0f && h == 1.0f; }
-        };
+        constexpr int kGridW = 48, kGridH = 27;  // test log only: how alike the frame on screen and a movie picture are
+        constexpr int kBehind = 4, kAhead = 6;   // frames kept either side of the picture on screen
+        constexpr float kPictureRows = 480.0f;
 
         struct Frame
         {
@@ -88,34 +74,6 @@ namespace kessen2
                         }
                     out[gy * kGridW + gx] = uint8_t(sum / 36);
                 }
-        }
-
-        // Fade-invariant comparison: the game's own fades change brightness, so the presented grid b is fitted against the candidate's grid a
-        // by gain and offset (least squares, gain kept in 0.1..2) and the mean absolute residual is the diff. Raw = plain mean difference.
-        struct Fit
-        {
-            double raw = 0.0, norm = 0.0, gain = 1.0, ma = 0.0, mb = 0.0; // ma, mb: mean brightness of the sharp grid and of the game's grid
-        };
-        Fit fitGrids(const uint8_t *a, const uint8_t *b)
-        {
-            constexpr int n = kGridW * kGridH;
-            double sa = 0, sb = 0, saa = 0, sab = 0, raw = 0;
-            for (int i = 0; i < n; ++i)
-            {
-                sa += a[i], sb += b[i], saa += double(a[i]) * a[i], sab += double(a[i]) * b[i];
-                raw += std::abs(int(a[i]) - int(b[i]));
-            }
-            const double ma = sa / n, mb = sb / n, va = saa / n - ma * ma, cov = sab / n - ma * mb;
-            Fit f;
-            f.raw = raw / n;
-            f.ma = ma, f.mb = mb;
-            f.gain = va > 1e-6 ? std::clamp(cov / va, 0.1, 2.0) : 1.0;
-            const double off = mb - f.gain * ma;
-            double r = 0;
-            for (int i = 0; i < n; ++i)
-                r += std::abs(f.gain * a[i] + off - b[i]);
-            f.norm = r / n;
-            return f;
         }
 
         class Decoder
@@ -166,19 +124,6 @@ namespace kessen2
                 return nullptr;
             }
 
-            // The frame's grid over `region` of the movie picture against the game's grid.
-            static Fit gridFit(const Frame &f, const Region &region, const uint8_t *grid)
-            {
-                uint8_t own[kGridW * kGridH];
-                const uint8_t *g = f.grid.data();
-                if (!region.whole())
-                {
-                    sampleGrid(f.rgba.data(), f.w, f.h, region.x0 * f.w, region.y0 * f.h, region.w * f.w, region.h * f.h, own);
-                    g = own;
-                }
-                return fitGrids(g, grid);
-            }
-
         private:
             void run()
             {
@@ -213,7 +158,9 @@ namespace kessen2
                     while (avcodec_receive_frame(ctx, frm) == 0)
                     {
                         const int w = frm->width, h = frm->height;
-                        sws = sws_getCachedContext(sws, w, h, AVPixelFormat(frm->format), w, h, AV_PIX_FMT_RGBA, SWS_POINT, nullptr, nullptr,
+                        sws = sws_getCachedContext(sws, w, h, AVPixelFormat(frm->format), w, h, AV_PIX_FMT_RGBA,
+                                                   SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, // the fast paths darken by a level
+                                                   nullptr, nullptr,
                                                    nullptr);
                         auto f = std::make_shared<Frame>();
                         // The picture number the runtime uses: 3000 ticks of the 90 kHz clock per picture, from the first picture. A gap
@@ -289,35 +236,48 @@ namespace kessen2
         int g_idle = 0;
         Texture2D g_tex{};
         uint32_t g_texNumber = UINT32_MAX;
-        uint64_t g_drawn = 0, g_missed = 0, g_missNoFrame = 0, g_missNoDecoded = 0, g_missOver = 0, g_drawnFill = 0;
-        int g_hyp = -1; // the geometry reading chosen for this movie (-1: not yet)
-        uint64_t g_present = 0, g_drawnOffset = 0;
-        double g_worst = 0.0, g_overSum = 0.0;
-        int g_sinceDrawn = 1000; // presents since the last sharpened frame
-        double g_dimGain = 1.0;  // brightness of the sharp frame while a game fade is on (1 = as decoded)
-        bool g_geometryLogged = false;
-        double g_csvMa = -1.0, g_csvMb = -1.0; // test log: mean brightness of the sharp grid / the game's grid of the present being logged
+        uint64_t g_present = 0, g_drawn = 0, g_untagged = 0, g_noFrame = 0;
 
-        // Per-present log for the sync test: K1_HD_MOVIES_CSV=<file> (off otherwise). Columns: present index in the movie, the game's picture
-        // number, the sharpened frame drawn (-1: original shown), grid diff to that frame, to N-1, to N+1 (-1: n/a).
+        // Test log: K1_HD_MOVIES_CSV=<file> (off otherwise). One row per present of a movie: the picture on screen (-1: not known),
+        // whether the MP4's picture was drawn, and the mean brightness difference of the frame on screen to pictures N, N-1 and N+1.
         FILE *g_csv = nullptr;
-        bool csvOn()
+        double gridDiff(const std::shared_ptr<Frame> &f, const uint8_t *grid)
         {
-            static const bool on = std::getenv("K1_HD_MOVIES_CSV") != nullptr;
-            return on;
+            if (!f)
+                return -1.0;
+            uint8_t own[kGridW * kGridH];
+            const float top = (kPictureRows - hdtag::kShownRows) * 0.5f / kPictureRows * f->h;
+            sampleGrid(f->rgba.data(), f->w, f->h, 0.0f, top, float(f->w), float(f->h) - 2.0f * top, own);
+            int sum = 0;
+            for (int i = 0; i < kGridW * kGridH; ++i)
+                sum += std::abs(int(own[i]) - int(grid[i]));
+            return double(sum) / (kGridW * kGridH);
         }
-        void csvRow(uint32_t number, int drawn, double dN, double dPrev, double dNext, double rawN = -1.0, int offset = 0)
+        void csvRow(long long number, bool drawn)
         {
-            if (!csvOn())
+            static const char *const path = std::getenv("K1_HD_MOVIES_CSV");
+            if (!path)
                 return;
             if (!g_csv)
             {
-                g_csv = std::fopen(std::getenv("K1_HD_MOVIES_CSV"), "a");
+                g_csv = std::fopen(path, "a");
                 if (!g_csv)
                     return;
-                std::fprintf(g_csv, "lbn,present,picture,drawn_index,diff_N,diff_prev,diff_next,raw_diff_N,chosen_offset,tint,sharp_mean,game_mean\n");
+                std::fprintf(g_csv, "lbn,present,picture,drawn,diff_N,diff_prev,diff_next\n");
             }
-            std::fprintf(g_csv, "%u,%llu,%u,%d,%.2f,%.2f,%.2f,%.2f,%d,%.3f,%.2f,%.2f\n", g_lbn, static_cast<unsigned long long>(g_present - 1), number, drawn, dN, dPrev, dNext, rawN, offset, g_dimGain, g_csvMa, g_csvMb);
+            double n = -1.0, prev = -1.0, next = -1.0;
+            const uint8_t *rgba = nullptr;
+            uint32_t fw = 0, fh = 0;
+            float src[4], dst[4];
+            if (number >= 0 && g_dec && ps2PresentedFrame(&rgba, &fw, &fh, src, dst) && rgba)
+            {
+                uint8_t grid[kGridW * kGridH];
+                sampleGrid(rgba, int(fw), int(fh), 0.0f, 0.0f, float(fw), float(fh), grid);
+                n = gridDiff(g_dec->get(uint32_t(number)), grid);
+                prev = number ? gridDiff(g_dec->get(uint32_t(number - 1)), grid) : -1.0;
+                next = gridDiff(g_dec->get(uint32_t(number + 1)), grid);
+            }
+            std::fprintf(g_csv, "%u,%llu,%lld,%d,%.2f,%.2f,%.2f\n", g_lbn, static_cast<unsigned long long>(g_present - 1), number, drawn ? 1 : 0, n, prev, next);
             std::fflush(g_csv);
         }
 
@@ -325,59 +285,12 @@ namespace kessen2
         {
             if (!g_dec)
                 return;
-            std::cout << "[hd-movies] " << g_lbn << ".mp4 ended: " << g_drawn << " of " << (g_drawn + g_missed)
-                      << " presented frames drawn sharpened (" << g_dec->count() << " decoded, " << g_drawnOffset << " drawn from the neighbouring picture, " << g_drawnFill << " as fill-the-frame, worst match taken "
-                      << g_worst << "; missed: " << g_missNoFrame << " with no presented frame from the runtime, " << g_missNoDecoded << " with no decoded frame of that number, " << g_missOver << " vetoed by the grid, mean "
-                      << (g_missOver ? g_overSum / g_missOver : 0.0) << ")" << std::endl;
+            std::cout << "[hd-movies] " << g_lbn << ".mp4 ended: " << g_drawn << " of " << g_present << " presented frames drawn from it ("
+                      << g_untagged << " not a known movie picture, " << g_noFrame << " not decoded in time, " << g_dec->count()
+                      << " decoded)" << std::endl;
             g_dec.reset();
-            g_drawn = g_missed = g_missNoFrame = g_missNoDecoded = g_missOver = g_drawnFill = 0;
-            g_hyp = -1;
-            g_present = 0;
-            g_drawnOffset = 0;
-            g_worst = g_overSum = 0.0;
-            g_sinceDrawn = 1000;
+            g_present = g_drawn = g_untagged = g_noFrame = 0;
             g_texNumber = UINT32_MAX;
-            g_geometryLogged = false;
-        }
-
-        // Where the movie sits in the presented frame (frame pixels): rows my0 .. my0 + movieH (they may reach past the frame, then the
-        // frame shows the middle of the movie), and the part of it inside the frame, as a region of the movie picture.
-        struct Placement
-        {
-            float my0 = 0.0f, movieH = 0.0f, vy0 = 0.0f, vy1 = 0.0f;
-            Region region;
-        };
-        Placement place(float my0, float movieH, float fh)
-        {
-            Placement p;
-            p.my0 = my0;
-            p.movieH = movieH;
-            p.vy0 = std::max(my0, 0.0f);
-            p.vy1 = std::min(my0 + movieH, fh);
-            p.region.y0 = (p.vy0 - my0) / movieH;
-            p.region.h = (p.vy1 - p.vy0) / movieH;
-            if (p.region.y0 < 0.0005f && p.region.h > 0.9995f)
-                p.region = Region{};
-            return p;
-        }
-
-        // K1_HD_MOVIES_DUMP_DIR: every 60th present, the movie area of the presented frame and the sharpened frame drawn over it, both
-        // scaled to 640 wide, as PNG (for looking at sync and sharpness when window screenshots come out black).
-        void dumpPair(const char *dir, const uint8_t *rgba, int fw, int fh, const Placement &pl, const Frame &f)
-        {
-            const int h0 = std::clamp(int(pl.vy0), 0, fh - 1), h1 = std::clamp(int(pl.vy1), h0 + 1, fh);
-            Image game{const_cast<uint8_t *>(rgba), fw, fh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-            Image a = ImageFromImage(game, Rectangle{0.0f, float(h0), float(fw), float(h1 - h0)});
-            Image sharp{const_cast<uint8_t *>(f.rgba.data()), f.w, f.h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-            Image b = ImageFromImage(sharp, Rectangle{float(pl.region.x0 * f.w), float(pl.region.y0 * f.h), float(pl.region.w * f.w), float(pl.region.h * f.h)});
-            const int ow = 640, oh = std::max(1, (h1 - h0) * 640 / fw);
-            ImageResize(&a, ow, oh);
-            ImageResize(&b, ow, oh);
-            const std::string base = std::string(dir) + "/" + std::to_string(g_lbn) + "_" + std::to_string(g_present - 1);
-            ExportImage(a, (base + "_game.png").c_str());
-            ExportImage(b, (base + "_sharp.png").c_str());
-            UnloadImage(a);
-            UnloadImage(b);
         }
     }
 
@@ -385,16 +298,17 @@ namespace kessen2
     {
         if (!hdMoviesActive()) // hd_movies off (or no complete pack): nothing here runs
             return;
-        const uint64_t pic = ps2MpegLastPicture();
-        const uint64_t generation = pic >> 32;
-        const uint32_t number = uint32_t(pic);
         if (!movieOn)
         {
             if (g_dec && ++g_idle > 30)
+            {
                 closeMovie();
+                g_generation = ~0ull; // open it again if the same stream goes on
+            }
             return;
         }
         g_idle = 0;
+        const uint64_t generation = ps2MpegLastPicture() >> 32;
         if (generation != g_generation)
         {
             closeMovie();
@@ -409,192 +323,68 @@ namespace kessen2
                 std::cout << "[hd-movies] " << g_lbn << ".mp4 opened" << std::endl;
             }
             else
-                std::cout << "[hd-movies] no sharpened copy for the movie at sector " << g_lbn << ": the original is shown" << std::endl;
+                std::cout << "[hd-movies] no copy for the movie at sector " << g_lbn << ": the original is shown" << std::endl;
         }
         if (!g_dec || g_dec->failed())
             return;
+        ++g_present;
+        const uint64_t tag = gsShownMovieTag();
+        if (!(tag & hdtag::kValid) || ((tag & ~hdtag::kValid) >> 32) != generation)
+        {
+            ++g_untagged;
+            csvRow(-1, false);
+            return;
+        }
+        const uint32_t number = uint32_t(tag);
         g_dec->want(number);
-        ++g_present; // presents of this movie so far (the CSV and the dumps count from 0)
-        if (g_sinceDrawn < 1000)
-            ++g_sinceDrawn;
-
+        const std::shared_ptr<Frame> f = g_dec->get(number);
         const uint8_t *rgba = nullptr;
         uint32_t fw = 0, fh = 0;
         float src[4], dst[4];
-        const int mw = g_dec->width(), mh = g_dec->height();
-        if (!ps2PresentedFrame(&rgba, &fw, &fh, src, dst) || !rgba || mw <= 0 || mh <= 0)
+        if ((!f && g_texNumber != number) || !ps2PresentedFrame(&rgba, &fw, &fh, src, dst) || !fh || src[3] <= 0.0f)
         {
-            if (g_missNoFrame < 3 || g_missNoFrame % 120 == 0)
-                std::cout << "[hd-movies] diag: runtime gave no presented frame (rgba " << (rgba ? "set" : "null") << ", " << fw << "x" << fh << ", movie " << mw << "x" << mh << ")" << std::endl;
-            csvRow(number, -1, -1, -1, -1);
-            ++g_missed, ++g_missNoFrame;
+            ++g_noFrame;
+            csvRow(number, false);
             return;
         }
-        // The movie's area in the presented frame: the full width; the height is the picture's own (480 logical rows) in a frame whose
-        // logical height (fh scaled to 640 wide) may be 448 or 480. Two readings are tried and the better match wins: A) rows 1:1, the
-        // movie centred (a taller movie loses its top and bottom rows), B) the movie scaled to fill the frame. When the heights agree
-        // both are the same.
-        const float s = float(fw) / kFrameW;
-        const uint32_t phReported = ps2MpegPictureHeight();
-        const float ph = float(phReported ? phReported : uint32_t(mh / 2));
-        Placement hyp[2];
-        int hypCount = 1;
-        hyp[0] = place((float(fh) - ph * s) * 0.5f, ph * s, float(fh));
-        if (std::abs(float(fh) - ph * s) > 0.75f * s)
-            hyp[hypCount++] = place(0.0f, float(fh), float(fh));
-        if (!g_geometryLogged)
+        if (f && g_texNumber != number)
         {
-            g_geometryLogged = true;
-            std::cout << "[hd-movies] geometry: frame " << fw << "x" << fh << ", picture height " << phReported << ", sharpened " << mw << "x"
-                      << mh << ", shown rows " << src[1] << "+" << src[3] << ", readings tried " << hypCount << std::endl;
-        }
-        // The swap follows the picture number, but the runtime's number can lead the picture on screen by one on some presents (60 Hz
-        // presents of 30 fps pictures): candidates are N-1, N and N+1, the one that best matches the presented frame wins, N unless
-        // another is better by more than kPick (hysteresis). The grid is a veto only, compared fade-invariantly (gain+offset fit) with an
-        // absolute floor; a (near) black or flat presented frame draws nothing. The geometry reading is decided once per movie.
-        std::shared_ptr<Frame> cands[3] = {g_dec->get(number ? number - 1 : 0), g_dec->get(number), g_dec->get(number + 1)};
-        if (number == 0)
-            cands[0] = nullptr;
-        if (!cands[1])
-        {
-            ++g_missed, ++g_missNoDecoded;
-            if (g_missNoDecoded <= 3 || g_missNoDecoded % 120 == 0)
+            if (g_tex.id != 0 && (g_tex.width != f->w || g_tex.height != f->h))
             {
-                uint32_t lo, hi;
-                size_t n;
-                g_dec->range(lo, hi, n);
-                std::cout << "[hd-movies] diag: no decoded frame " << number << " (kept " << n << ": " << lo << ".." << hi << ", decoded " << g_dec->count() << ")" << std::endl;
-            }
-            csvRow(number, -1, -1, -1, -1);
-            return;
-        }
-        uint8_t grid[kGridW * kGridH];
-        Fit fits[2][3];
-        int pick[2] = {-1, -1};
-        bool flat = false;
-        for (int i = 0; i < hypCount; ++i)
-        {
-            if (g_hyp >= 0 && i != g_hyp)
-                continue;
-            const Placement &pl = hyp[i];
-            if (pl.vy1 <= pl.vy0)
-                continue;
-            sampleGrid(rgba, int(fw), int(fh), 0.0f, pl.vy0, float(fw), pl.vy1 - pl.vy0, grid);
-            double mean = 0, var = 0;
-            for (uint8_t v : grid)
-                mean += v;
-            mean /= kGridW * kGridH;
-            for (uint8_t v : grid)
-                var += (v - mean) * (v - mean);
-            if (mean < 4.0 || std::sqrt(var / (kGridW * kGridH)) < 1.0) // (near) black or flat: nothing to match against
-                flat = true;
-            for (int k = 0; k < 3; ++k)
-                if (cands[k])
-                    fits[i][k] = Decoder::gridFit(*cands[k], pl.region, grid);
-                else
-                    fits[i][k].norm = 1e9;
-            // Always the numbered frame (user 2026-12-17: choosing N-1/N/N+1 by best match made moving pictures hop back and forth; the
-            // runtime's number is at most one 30 fps picture ahead of the screen, far less visible than a hop).
-            pick[i] = 1;
-        }
-        int winner = -1;
-        double best = 1e9;
-        for (int i = 0; i < 2; ++i)
-            if (pick[i] >= 0 && fits[i][pick[i]].norm < best)
-                best = fits[i][pick[i]].norm, winner = i;
-        const int w = winner >= 0 ? winner : 0;
-        const double dPrev = cands[0] ? fits[w][0].norm : -1.0, dNext = cands[2] ? fits[w][2].norm : -1.0;
-        // Once this movie is in step (geometry chosen, sharpened frames drawn lately) trust the picture number: a game fade or a dark
-        // scene only dims the presented frame, so draw the numbered sharp frame dimmed by the fitted gain instead of dropping back to the
-        // soft original for a few presents (that flicker looked 'twitchy'). Black or flat presents still draw nothing.
-        const bool trusted = !flat && g_hyp >= 0 && g_drawn > 0 && g_sinceDrawn <= 45 && !(winner < 0);
-        if (trusted && best > kMatchLimit)
-        {
-            winner = g_hyp;
-            pick[winner] = 1;
-            best = fits[winner][1].norm;
-        }
-        // Tint only for a REAL fade: a good fit (residual under the floor) with a clearly lower gain. A poor fit (motion, a cut one picture
-        // early) makes the fitted slope fall below 1 without any fade, and switching between that slope and 1.0 flickered light/dark
-        // (user 2026-12-17; Fable and Codex agreed independently). So a poor fit always draws at full brightness.
-        g_dimGain = 1.0;
-        static const bool oldTint = std::getenv("K1_HD_TINT_OLD") != nullptr; // test switch: the earlier rule (fitted gain when the fit is poor)
-        if (oldTint && trusted && winner >= 0 && fits[winner][1].norm > kMatchLimit)
-            g_dimGain = std::clamp(fits[winner][1].gain, 0.0, 1.0);
-        else if (winner >= 0 && fits[winner][1].norm <= kMatchLimit && fits[winner][1].gain < 0.9)
-            g_dimGain = std::clamp(fits[winner][1].gain, 0.0, 1.0);
-        if (flat || winner < 0 || (best > kMatchLimit && !trusted))
-        {
-            ++g_missed, ++g_missOver, g_overSum += best > 1e8 ? 0.0 : best;
-            if (g_missOver <= 3 || g_missOver % 120 == 0)
-                std::cout << "[hd-movies] diag: picture " << number << " vetoed: " << (flat ? "presented frame black or flat" : "normalised grid diff over the floor") << " (normalised " << best << ", floor " << kMatchLimit << ")" << std::endl;
-            g_csvMa = fits[w][1].ma, g_csvMb = fits[w][1].mb;
-            csvRow(number, -1, winner >= 0 ? fits[w][1].norm : -1.0, dPrev, dNext, winner >= 0 ? fits[w][1].raw : -1.0, 0);
-            return;
-        }
-        if (g_hyp < 0)
-        {
-            g_hyp = winner;
-            std::cout << "[hd-movies] geometry reading for this movie: " << (winner == 0 ? "A (rows 1:1, centred)" : "B (scaled to fill the frame)") << ", first match at picture " << number << " (normalised grid diff " << best << ")" << std::endl;
-        }
-        const int offset = pick[winner] - 1;
-        const std::shared_ptr<Frame> f = cands[pick[winner]];
-        g_csvMa = fits[winner][1].ma, g_csvMb = fits[winner][1].mb;
-        csvRow(number, int(f->number), fits[winner][1].norm, dPrev, dNext, fits[winner][1].raw, offset);
-        if (offset != 0)
-            ++g_drawnOffset;
-        if (const char *dir = std::getenv("K1_HD_MOVIES_DUMP_DIR"); dir && *dir && (g_present - 1) % 60 == 0)
-            dumpPair(dir, rgba, int(fw), int(fh), hyp[winner], *f);
-        ++g_drawn;
-        if (winner == 1)
-            ++g_drawnFill;
-        g_sinceDrawn = 0;
-        g_worst = std::max(g_worst, best);
-        if (g_tex.id == 0 || g_tex.width != mw || g_tex.height != mh)
-        {
-            if (g_tex.id != 0)
                 UnloadTexture(g_tex);
-            Image blank = GenImageColor(mw, mh, BLACK);
-            g_tex = LoadTextureFromImage(blank);
-            UnloadImage(blank);
-            SetTextureFilter(g_tex, TEXTURE_FILTER_BILINEAR);
-            g_texNumber = UINT32_MAX;
-        }
-        // Never step backwards inside a movie: a late, lower number (restart, jitter) keeps the frame on the texture.
-        if (g_texNumber == UINT32_MAX || f->number > g_texNumber)
-        {
-            // Test (user 2026-12-17: the flicker is mostly in fog; the sharpened frames lost the original's fine grain that hides 8-bit steps):
-            // K1_HD_GRAIN=<amplitude in levels> adds a little fresh random grain to each new picture. Off unless set.
-            static const int grain = std::getenv("K1_HD_GRAIN") ? std::atoi(std::getenv("K1_HD_GRAIN")) : 0;
-            if (grain > 0)
-            {
-                static std::vector<unsigned char> buf;
-                static uint32_t rng = 2463534242u;
-                buf = f->rgba;
-                const int span = grain * 2 + 1;
-                for (size_t i = 0; i + 3 < buf.size(); i += 4)
-                {
-                    rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
-                    const int n = int(rng % uint32_t(span)) - grain; // the same grain on r, g and b: no colour speckle
-                    for (int c = 0; c < 3; ++c)
-                        buf[i + c] = static_cast<unsigned char>(std::clamp(int(buf[i + c]) + n, 0, 255));
-                }
-                UpdateTexture(g_tex, buf.data());
+                g_tex = Texture2D{};
             }
-            else
-                UpdateTexture(g_tex, f->rgba.data());
-            g_texNumber = f->number;
+            if (g_tex.id == 0)
+            {
+                Image blank = GenImageColor(f->w, f->h, BLACK);
+                g_tex = LoadTextureFromImage(blank);
+                UnloadImage(blank);
+                SetTextureFilter(g_tex, TEXTURE_FILTER_BILINEAR);
+            }
+            UpdateTexture(g_tex, f->rgba.data());
+            g_texNumber = number;
         }
-        // Only the part of the movie inside the shown source rows (a zoomed movie loses its top and bottom).
-        const Placement &pl = hyp[winner];
-        const float top = std::max(pl.vy0, src[1]), bottom = std::min(pl.vy1, src[1] + src[3]);
-        if (bottom <= top || src[2] <= 0.0f || src[3] <= 0.0f)
-            return;
-        const float kx = dst[2] / src[2], ky = dst[3] / src[3];
-        const Rectangle texRect{0.0f, (top - pl.my0) / pl.movieH * mh, float(mw), (bottom - top) / pl.movieH * mh};
-        const Rectangle screen{dst[0] - src[0] * kx, dst[1] + (top - src[1]) * ky, float(fw) * kx, (bottom - top) * ky};
-        const unsigned char tv = static_cast<unsigned char>(std::clamp(g_dimGain, 0.0, 1.0) * 255.0 + 0.5);
-        DrawTexturePro(g_tex, texRect, screen, Vector2{0.0f, 0.0f}, 0.0f, Color{tv, tv, tv, 255});
+        // The frame on screen is the middle 448 rows of the 480-row picture; src is the part of the frame the window shows.
+        const float k = g_tex.height / kPictureRows;
+        const float top = (kPictureRows - hdtag::kShownRows) * 0.5f;
+        const Rectangle from{0.0f, (top + src[1] / float(fh) * hdtag::kShownRows) * k, float(g_tex.width), src[3] / float(fh) * hdtag::kShownRows * k};
+        DrawTexturePro(g_tex, from, Rectangle{dst[0], dst[1], dst[2], dst[3]}, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+        ++g_drawn;
+        csvRow(number, true);
+        if (const char *dir = std::getenv("K1_HD_MOVIES_DUMP_DIR"); dir && *dir && f && (g_present - 1) % 60 == 0)
+        {
+            Image game{const_cast<uint8_t *>(rgba), int(fw), int(fh), 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            Image a = ImageCopy(game);
+            Image mine{const_cast<uint8_t *>(f->rgba.data()), f->w, f->h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            Image b = ImageFromImage(mine, Rectangle{0.0f, top * k, float(f->w), hdtag::kShownRows * k});
+            ImageResize(&a, 1280, 896);
+            ImageResize(&b, 1280, 896);
+            const std::string base = std::string(dir) + "/" + std::to_string(g_lbn) + "_" + std::to_string(g_present - 1);
+            ExportImage(a, (base + "_game.png").c_str());
+            ExportImage(b, (base + "_hd.png").c_str());
+            UnloadImage(a);
+            UnloadImage(b);
+        }
     }
 
     void hdMoviesShutdown()

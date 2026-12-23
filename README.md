@@ -19,7 +19,7 @@ executable, no assets, no generated game code.
   (GPL-3.0+) through the KillzoneRecomp-derived libraries in `external/`.
 - Internal resolution 1x to 8x, anti-aliasing, anisotropic filtering, sharpening, finer depth (stops armour flicker).
 - Widescreen (16:9, 16:10, 21:9, 32:9) with menus and the battle HUD kept in shape.
-- Optional, made on your own PC from your own disc, off by default: sharper menu pictures, movies and battle
+- Optional, made on your own PC from your own disc, off by default: sharper menu pictures, AI-upscaled movies and battle
   textures (ground, horses, armour, scenery, skies, menus, maps).
 - Xbox or PlayStation button pictures, a sharper battle HUD, keyboard and mouse as a controller, rumble.
 - Launcher, memory-card backup, save import, update check, input record and replay for testing.

@@ -509,8 +509,8 @@ namespace kessen2
                     return m.c_str();
                 }
                 if (s.hdMovies && !hdMoviesBuiltCached())
-                    return "Press Enter to make the sharper movies from your disc (about 15 to 30 minutes and 6 to 11 GB of disk; FFmpeg, 35 MB, is downloaded once). Until then the original movies are shown.";
-                return "EXPERIMENTAL. Sharper story movies (2x, made on this PC from your disc with FFmpeg: gentle smoothing of block edges, a clean resize, mild sharpening). Same look as the original; sound and timing are the game's own. In fades and very dark moments the original may show for a moment. Off: the original movies.";
+                    return "Press Enter to make AI-upscaled movies from your disc. It takes hours (about 3 on a fast graphics card), about 11 GB of disk and 17 GB free while working; FFmpeg and Real-ESRGAN (80 MB) are downloaded once. You can stop and carry on later.";
+                return "EXPERIMENTAL. Story movies upscaled 2x by AI (Real-ESRGAN, made on this PC from your disc), each frame held to the original so the look stays the same. Sound and timing are the game's own. Off: the original movies.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kImportSave: return "Brings your save over from a PS2 memory card image (PCSX2 .ps2) or a PSU file. US release only.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";

@@ -15,6 +15,7 @@
 //   environment variable K1_REALESRGAN_DIR names an existing unpacked copy instead (no download).
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 
@@ -38,6 +39,9 @@ namespace kessen2
     int hdBattleBuild(const std::filesystem::path &iso);
     bool hdBattleBuilt();
     bool hdPicturesJobIsTextures(); // the running or last job is the battle textures one
+
+    // The pinned Real-ESRGAN, downloaded into <exe dir>\tools\realesrgan when missing (HD Movies uses it too). `dir` is its folder.
+    bool hdUpscalerGet(std::atomic<bool> &stop, void (*tell)(const std::string &), std::string &why, std::filesystem::path &dir);
 
     // The launcher runs the step as a child process of this exe.
     void hdPicturesSetIso(const std::filesystem::path &iso);

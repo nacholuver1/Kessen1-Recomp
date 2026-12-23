@@ -170,7 +170,7 @@ namespace
             std::string why;
             if (!kessen2::hdMoviesHoldForPlay(why))
                 std::cout << "[kessen1] hd_movies = on: " << why << "; the original movies are shown" << std::endl;
-            else if (!kessen2::hdMoviesBuilt())
+            else if (!kessen2::hdMoviesBuilt() && !std::getenv("K1_HD_MOVIES_PARTIAL")) // test switch: a few movies only
             {
                 kessen2::hdMoviesReleasePlay();
                 std::cout << "[kessen1] hd_movies = on but no finished pack is in movies\\hd: the original movies are shown (build it in the launcher or with --build-hd-movies)" << std::endl;

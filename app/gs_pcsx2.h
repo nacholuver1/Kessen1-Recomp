@@ -25,6 +25,8 @@ namespace kessen2
     int setGsUpscale(int upscale);
 
     // Any thread: the button pictures the PCSX2 GS draws: 0 the game's own, 1 redrawn PlayStation, 2 redrawn Xbox.
+    // HD Movies: the movie picture (hd_tag.h tag) the last frame handed to the window shows exactly, or 0.
+    uint64_t gsShownMovieTag();
     void setGsButtonIcons(int style);
 
     // Any thread: the dialog font the PCSX2 GS draws: redrawn smooth, or the game's own.

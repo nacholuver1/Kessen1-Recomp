@@ -454,7 +454,7 @@ namespace kessen2
           << "wide_2d = " << (s.wide2d ? "on" : "off") << "          # wider than 4:3: menus and portraits keep their shape, the battle HUD sits in the corners\n"
           << "hd_textures = " << (s.hdTextures ? "on" : "off") << "      # sharper battlefield ground, horses and armour (2x, made on this PC from your disc); made in the launcher or with --build-hd-textures\n"
           << "hd_pictures = " << s.hdPictures << "      # sharper menu pictures from your disc (officer names, side-select plates, title strip, parchment pages), 2x: off, plain (no download), ai (Real-ESRGAN, 45 MB download); made in the launcher or with --build-hd-pictures\n"
-          << "hd_movies = " << (s.hdMovies ? "on" : "off") << "        # sharper story movies (2x, made on this PC from your disc; about 6 to 11 GB): off or on; made in the launcher or with --build-hd-movies\n"
+          << "hd_movies = " << (s.hdMovies ? "on" : "off") << "        # AI-upscaled story movies (2x, made on this PC from your disc; hours, about 11 GB): off or on; made in the launcher or with --build-hd-movies\n"
           << "voice = " << s.voice << "          # not used in Kessen I\n"
           << "# iso: your US disc image, remembered from the file picker; empty = look beside the program (no comment after it: a path may hold a #)\n"
           << "iso = " << (s.iso.empty() ? std::string() : "\"" + s.iso + "\"") << "\n"

@@ -258,7 +258,7 @@ int battleBuild(const fs::path &iso)
 
     progress(0.02, "Getting the AI upscaler"); // before anything is removed: without the tool the old pack stays
     std::string why;
-    if (!getUpscaler(why))
+    if (!getUpscaler(why, g_stop, &say))
         return fail(g_stop ? std::string("Stopped.") : "The AI upscaler is not available (" + why + "), so no battle textures were made.");
 
     // The old pack goes first: the mark, then exactly the listed files.
