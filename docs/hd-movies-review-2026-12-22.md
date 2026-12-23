@@ -160,3 +160,8 @@ Pass marks (written before the runs):
   Cause not shown. 123 of the 124 movies are covered by the file check only, not played in game (plus the logo above).
 
 Fable: approves ONE local commit (no push); HD Movies row stays hidden; message must not overclaim.
+
+## 2026-12-23: shown and on by default (user: "Make the launcher and add the setting. Turn on by default")
+HD Movies row back in the launcher (after Battle Textures), default on (settings.h), manifest setting and build step
+added. Ini files that already say hd_movies = off keep off. The user's own copy set to on. Replaces the 2026-12-17 hide.
+Fable: approves a second local commit (no push). Before release: confirm that default-on with no movies made plays the originals (seen in code only).

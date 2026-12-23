@@ -57,7 +57,7 @@ namespace kessen2
         int eeLoopCycles = 4;
         bool wide2d = true;                       // at wide aspects keep the 2D (menus, portraits) in shape, HUD in the corners
         std::string movies = "4:3";               // pre-rendered movies: 4:3 (black bars) or zoom (fill the width, top and bottom cut)
-        bool hdMovies = false;                    // HD Movies: draw the sharpened 2x copies (movies\hd, made by --build-hd-movies)
+        bool hdMovies = true;                     // HD Movies: draw the AI-upscaled 2x copies, once made (movies\hd, made by --build-hd-movies)
         bool hdTextures = false;                  // sharper battle textures, 2x (made by --build-hd-textures)
         std::string hdPictures = "off";           // HD Pictures (menu sheets at 2x, made by --build-hd-pictures): off, plain (bicubic), ai (Real-ESRGAN)
         std::string voice = "english";            // english, japanese (voices from the player's Japanese disc)

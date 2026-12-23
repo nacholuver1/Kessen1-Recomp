@@ -71,6 +71,15 @@
           "--build-hd-textures"
         ],
         "default": false
+      },
+      {
+        "id": "hd_movies",
+        "label": "HD movies (AI)",
+        "note": "Makes AI-upscaled 2x copies of the story movies from your disc with Real-ESRGAN. Takes hours (about 3 on a fast graphics card), about 11 GB of disk and 17 GB free while working, needs a Vulkan graphics card; FFmpeg and Real-ESRGAN (80 MB) are downloaded once. HD Movies is on by default and shows them once made.",
+        "args": [
+          "--build-hd-movies"
+        ],
+        "default": false
       }
     ]
   },
@@ -745,6 +754,29 @@
       ],
       "defaults": {
         "battle_hud": "original"
+      }
+    },
+    {
+      "id": "hd_movies",
+      "label": "HD Movies",
+      "group": "Display",
+      "help": "Story movies upscaled 2x by AI, made on this PC from your disc (the HD movies build step, or the launcher's HD Movies row). Sound and timing are the game's own. On by default; until the movies are made, the originals are shown. Command line: --hd-movies on|off, --build-hd-movies.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hd_movies": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hd_movies": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "hd_movies": "on"
       }
     },
     {

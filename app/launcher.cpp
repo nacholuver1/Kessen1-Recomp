@@ -188,8 +188,7 @@ namespace kessen2
         std::filesystem::path cardFolder() { return g_cardFolder.empty() ? exeDir() / "game" / "disc" / "mc0" : g_cardFolder; }
 
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kFps, kVsync, kFrameGen, kDiag, kVolume, kKeyboard, kController, kMouseRow,
-                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kHdTextures, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kBugReport, kShots, kReset, kQuit, kMainRows,
-                       kHdMovies, /* hidden: after kMainRows, so no row is shown (release decision 2026-12-17); code kept for later */
+                       kRumble, kButtonIcons, kBattleHud, kHdPictures, kHdTextures, kHdMovies, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kBugReport, kShots, kReset, kQuit, kMainRows,
                        kSoundEngine /* hidden too: the PCSX2 engine is silent in Kessen I (2026-12-19) */ };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gDithering, gBack, kGfxRows };
 
@@ -376,7 +375,7 @@ namespace kessen2
             case kBattleHud: return "Battle HUD Words";
             case kHdPictures: return "HD Pictures";
             case kHdTextures: return "Battle Textures";
-            case kHdMovies: return "HD Movies (experimental)";
+            case kHdMovies: return "HD Movies";
             case kCardBackup: return "Memory Card Backup";
             case kImportSave: return "Import Save";
             case kLauncherRow: return "Show Launcher at Start";
@@ -510,7 +509,7 @@ namespace kessen2
                 }
                 if (s.hdMovies && !hdMoviesBuiltCached())
                     return "Press Enter to make AI-upscaled movies from your disc. It takes hours (about 3 on a fast graphics card), about 11 GB of disk and 17 GB free while working; FFmpeg and Real-ESRGAN (80 MB) are downloaded once. You can stop and carry on later.";
-                return "EXPERIMENTAL. Story movies upscaled 2x by AI (Real-ESRGAN, made on this PC from your disc), each frame held to the original so the look stays the same. Sound and timing are the game's own. Off: the original movies.";
+                return "Story movies upscaled 2x by AI (Real-ESRGAN, made on this PC from your disc), each frame held to the original so the look stays the same. Sound and timing are the game's own. Off: the original movies.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kImportSave: return "Brings your save over from a PS2 memory card image (PCSX2 .ps2) or a PSU file. US release only.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
@@ -1064,7 +1063,21 @@ namespace kessen2
             if (GetTime() < st.flashUntil)
                 note = st.flash;
             const float ny = panel.y + panel.height + 16.0f * u;
-            textCentred(g_italic, note, cx, ny, 21.0f * u, kTan, 0.3f);
+            // A note wider than the window goes on two lines, split at the space nearest its middle, and shrinks to fit.
+            const float noteW = W - 40.0f * u, noteSize = 21.0f * u;
+            const auto width = [&](const std::string &t) { return MeasureTextEx(g_italic, t.c_str(), noteSize, 0.3f).x; };
+            const size_t after = note.find(' ', note.size() / 2), before = note.rfind(' ', note.size() / 2);
+            const size_t cut = after == std::string::npos ? before
+                             : before == std::string::npos || after - note.size() / 2 < note.size() / 2 - before ? after : before;
+            if (width(note) <= noteW || cut == std::string::npos)
+                textCentred(g_italic, note, cx, ny, noteSize, kTan, 0.3f);
+            else
+            {
+                const std::string first = note.substr(0, cut), second = note.substr(cut + 1);
+                const float size = noteSize * std::min(0.86f, noteW / std::max(width(first), width(second)));
+                textCentred(g_italic, first, cx, ny - 6.0f * u, size, kTan, 0.3f);
+                textCentred(g_italic, second, cx, ny - 6.0f * u + size * 1.05f, size, kTan, 0.3f);
+            }
             textCentred(g_font, "Up / Down  select      Left / Right  change      Enter  confirm      Esc  back", cx,
                         H - 30.0f * u, 16.0f * u, kGoldDim, 1.0f);
             EndDrawing();
