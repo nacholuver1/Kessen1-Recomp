@@ -16,6 +16,7 @@
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "ps2_stubs.h"
 #include "runtime/ee_scheduler.h"
 
 #include <atomic>
@@ -591,6 +592,13 @@ namespace
         const bool ok = runtime.replaceFunction(kFrameBusyGetter, frameBusyGetter);
         std::cout << "[kessen1] override frame-busy getter 0x208098: " << (ok ? "installed" : "FAILED")
                   << (g_idleSkip.load() ? "" : " (idle skip off)") << std::endl;
+        // The IOP heap's init and allocate calls are the toolkit's host stand-ins (analyzer config), but its free
+        // (sceSifFreeIopHeap 0x39E658) was left to the game's own code, which sees the heap as never started (word
+        // 0x454400 stays -1) and frees nothing. Each movie then leaked its 0x28010-byte sound buffer; once the heap is
+        // full, movie setup fails and the game silently goes on without the movie (same bug as Kessen II).
+        std::cout << "[kessen1] override sceSifFreeIopHeap 0x39E658 (host IOP heap): "
+                  << (runtime.replaceFunction(0x0039E658u, ps2_stubs::sceSifFreeIopHeap) ? "installed" : "FAILED")
+                  << std::endl;
         std::cout << "[kessen1] boot ELF recognised (SLUS_200.98, entry 0x200008): no game overrides in B0 "
                      "(frame gate and pad words are candidates only)"
                   << std::endl;

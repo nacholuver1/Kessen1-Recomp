@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.24) # LINK_LIBRARY:WHOLE_ARCHIVE
 if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE); build with --config Release")
 endif()
-project(Kessen1PC VERSION 1.1.0 LANGUAGES C CXX)
+project(Kessen1PC VERSION 1.1.1 LANGUAGES C CXX)
 if(MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro /OPT:NOICF")
 endif()
@@ -34,7 +34,7 @@ set(K1_RC "")
 if(WIN32)
     string(REPLACE "." "," K1_VERSION_COMMAS "${PROJECT_VERSION}.0")
     configure_file("${CMAKE_SOURCE_DIR}/app/kessen1.rc.in" "${CMAKE_BINARY_DIR}/kessen1.rc" @ONLY)
-    set(K1_RC "${CMAKE_BINARY_DIR}/kessen1.rc")
+    set(K1_RC "") # 1.1.1: with the VERSIONINFO resource Microsoft's ML flagged the exe (Wacatac.C!ml)
 endif()
 
 add_executable(kessen1

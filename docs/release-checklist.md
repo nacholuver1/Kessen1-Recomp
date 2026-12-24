@@ -86,3 +86,6 @@ RESULT (2026-12-22 12:00-12:05; the first attempt at 11:59 failed at once becaus
 
 ## Release 1.1.0, 2026-12-23 (user: "Release it as an update")
 Zip 4f86b9ebd523cab11a4fb422327dd600064783b0e47143fdeb7d5987d08c56a0, exe dbb2577f..., VirusTotal 0/69. Clean-folder first start: game code built in 326 s, ran 67 s at 59.9 vblank/s, 1992 presented, exit 0, no error lines, hd movies on with no pack showed the originals; launcher reads "On: Enter makes them". Screen grab black (as in 1.0.0). Not played by the user. Fable approved the launch.
+
+## Release 1.1.1, 2026-12-24 (GitHub issue 1: skipped cutscenes; user: "Go ahead")
+Zip 6e1799d3..., exe 007586f7... (no VERSIONINFO resource: with it, sha 31848618..., Microsoft flagged `Wacatac.C!ml` 1/69; without it 0/70). Clean-folder first start: code built in 201 s, ran 67 s at 59.9 vblank/s, exit 0, no error lines, IOP free override installed. The user's run of the fix (dev folder) played the two missing movies. Not published: needs the user's check of the clean copy and their go.
