@@ -1,4 +1,4 @@
-**Kessen I PC 1.1.2** (draft, not published). Source and build instructions: https://github.com/nacholuver1/Kessen1-Recomp (the commit tagged `v1.1.2`, with the PS2Recomp fork commit a7e07ff plus `patches/`).
+**Kessen I PC 1.1.2.** Source and build instructions: https://github.com/nacholuver1/Kessen1-Recomp (the commit tagged `v1.1.2`, with the PS2Recomp fork commit a7e07ff plus `patches/`).
 
 **You need your own US disc** as an `.iso`. This download contains no game data and no game code.
 
