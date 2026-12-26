@@ -55,7 +55,7 @@ namespace kessen2
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
         int eeLoopCycles = 4;
-        bool wide2d = true;                       // at wide aspects keep the 2D (menus, portraits) in shape, HUD in the corners
+        bool wide2d = true;                       // at wide aspects keep the 2D (menus, portraits) in shape, battle HUD at the edges
         std::string movies = "4:3";               // pre-rendered movies: 4:3 (black bars) or zoom (fill the width, top and bottom cut)
         bool hdMovies = true;                     // HD Movies: draw the AI-upscaled 2x copies, once made (movies\hd, made by --build-hd-movies)
         bool hdTextures = false;                  // sharper battle textures, 2x (made by --build-hd-textures)

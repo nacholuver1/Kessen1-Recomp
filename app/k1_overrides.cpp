@@ -579,6 +579,114 @@ namespace
         }
     }
 
+    // The game has a second camera, for cutscenes and clash views: one object with its own view and projection, which
+    // the map's two hooks above never touch, so those scenes were stretched across a wide picture. Its projection is
+    // rebuilt by the game (FUN_0036B908) and read by the three functions below, so each reader scales the X column first.
+    // It follows the box really shown (4:3 while a movie plays), which wide2d tracks.
+    constexpr uint32_t kCameraObject = 0x447930u;
+    constexpr uint32_t kCameraColumns[] = {0x60u, 0x70u, 0xE0u, 0xF0u}; // X column of the projection and of the cull one
+    float g_cameraBase[4] = {}, g_cameraWritten[4] = {}; // game thread only
+
+    void widenCamera(uint8_t *rdram)
+    {
+        const float scale = kessen2::wide2d::shownScale();
+        for (int i = 0; i < 4; ++i)
+        {
+            const uint32_t at = kCameraObject + kCameraColumns[i];
+            const float cur = readF(rdram, at);
+            // Not what was written last: the game has built the matrix again. Writing absolute values from the
+            // remembered base cannot scale twice.
+            if (std::memcmp(&cur, &g_cameraWritten[i], sizeof(cur)) != 0)
+                g_cameraBase[i] = cur;
+            const float want = g_cameraBase[i] * scale;
+            if (want != cur)
+                writeF(rdram, at, want);
+            g_cameraWritten[i] = want;
+        }
+    }
+
+    constexpr uint32_t kCameraReaders[] = {0x36B088u, 0x36B0D0u, 0x36B350u};
+    PS2Runtime::RecompiledFunction g_cameraOriginal[3] = {};
+    std::atomic<bool> g_cameraSeen{false};
+
+    template <int N> void cameraReader(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kCameraReaders[N]) // an entry, not a resume after a yield
+        {
+            widenCamera(rdram);
+            if (kessen2::wide2d::shownScale() != 1.0f && !g_cameraSeen.exchange(true))
+                std::cout << "[kessen1] widescreen: cutscene camera X scale " << kessen2::wide2d::shownScale() << std::endl;
+        }
+        g_cameraOriginal[N](rdram, ctx, runtime);
+    }
+
+    // Ground striped after an in-battle cutscene (GitHub issue 2). The cutscene player draws through its own
+    // double buffer in 32-bit colour. When it ends, the game reloads the ground textures, and its main loop can
+    // send one battle scene before it has switched back to the battle's 16-bit buffers. That scene is then drawn
+    // in 32 bits at the second buffer's address, twice the size, over the ground textures just reloaded (tile
+    // slots 0-8). So: while the screen still belongs to another double buffer, the main loop's scene is not sent,
+    // the same as the game's own frame-skip countdown does. Whether a real PS2 shows the fault is not verified.
+    constexpr uint32_t kSwapDBuffDc = 0x003794B8u;   // sceGsSwapDBuffDc
+    constexpr uint32_t kDmaSend = 0x0037A158u;       // sceDmaSend
+    constexpr uint32_t kMainDBuff = 0x003A0260u;     // the main loop's sceGsDBuffDc
+    constexpr uint32_t kSceneSendReturn = 0x00208364u; // FUN_002081e0's sceDmaSend of the frame's scene
+    PS2Runtime::RecompiledFunction g_swapOriginal = nullptr;
+    PS2Runtime::RecompiledFunction g_dmaSendOriginal = nullptr;
+    std::atomic<bool> g_screenBorrowed{false};
+    std::atomic<int> g_scenesHeld{0};
+    // The hand-back takes one or two frames. The limit (the game's own countdown is 4) keeps any screen that never
+    // swaps back from staying frozen: after it, scenes go out as before.
+    constexpr int kMaxScenesHeld = 4;
+
+    void swapDBuffDc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kSwapDBuffDc)
+        {
+            const bool borrowed = getRegU32(ctx, 4) != kMainDBuff;
+            g_screenBorrowed.store(borrowed, std::memory_order_relaxed);
+            if (!borrowed)
+                g_scenesHeld.store(0, std::memory_order_relaxed);
+        }
+        g_swapOriginal(rdram, ctx, runtime);
+    }
+
+    void dmaSend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kDmaSend && getRegU32(ctx, 31) == kSceneSendReturn && g_screenBorrowed.load(std::memory_order_relaxed) &&
+            g_scenesHeld.fetch_add(1, std::memory_order_relaxed) < kMaxScenesHeld)
+        {
+            static std::atomic<int> said{0};
+            if (said.fetch_add(1, std::memory_order_relaxed) < 8)
+                std::cout << "[kessen1] scene held back: the screen is still another routine's" << std::endl;
+            setReturnS32(ctx, 0);
+            ctx->pc = kSceneSendReturn;
+            return;
+        }
+        g_dmaSendOriginal(rdram, ctx, runtime);
+    }
+
+    void installScreenHooks(PS2Runtime &runtime)
+    {
+        g_swapOriginal = runtime.hasFunction(kSwapDBuffDc) ? runtime.lookupFunction(kSwapDBuffDc) : nullptr;
+        g_dmaSendOriginal = runtime.hasFunction(kDmaSend) ? runtime.lookupFunction(kDmaSend) : nullptr;
+        const bool ok = g_swapOriginal && g_dmaSendOriginal && runtime.replaceFunction(kSwapDBuffDc, swapDBuffDc) &&
+                        runtime.replaceFunction(kDmaSend, dmaSend);
+        std::cout << "[kessen1] cutscene screen hand-back hooks: " << (ok ? "installed" : "FAILED") << std::endl;
+    }
+
+    void installCameraHooks(PS2Runtime &runtime)
+    {
+        const PS2Runtime::RecompiledFunction hooks[3] = {cameraReader<0>, cameraReader<1>, cameraReader<2>};
+        for (int i = 0; i < 3; ++i)
+        {
+            const uint32_t at = kCameraReaders[i];
+            g_cameraOriginal[i] = runtime.hasFunction(at) ? runtime.lookupFunction(at) : nullptr;
+            const bool ok = g_cameraOriginal[i] && runtime.replaceFunction(at, hooks[i]);
+            std::cout << "[kessen1] widescreen camera hook 0x" << std::hex << at << std::dec << ": "
+                      << (ok ? "installed" : "FAILED") << std::endl;
+        }
+    }
+
     void applyKessen1(PS2Runtime &runtime)
     {
         if (g_projectionOriginal != nullptr || g_cullOriginal != nullptr)
@@ -589,6 +697,8 @@ namespace
         g_projectionOriginal = runtime.hasFunction(kProjectionThunk) ? runtime.lookupFunction(kProjectionThunk) : nullptr;
         const bool ws = g_projectionOriginal && runtime.replaceFunction(kProjectionThunk, projectionBuilder);
         std::cout << "[kessen1] widescreen projection hook 0x20C7C8: " << (ws ? "installed" : "FAILED") << std::endl;
+        installCameraHooks(runtime);
+        installScreenHooks(runtime);
         const bool ok = runtime.replaceFunction(kFrameBusyGetter, frameBusyGetter);
         std::cout << "[kessen1] override frame-busy getter 0x208098: " << (ok ? "installed" : "FAILED")
                   << (g_idleSkip.load() ? "" : " (idle skip off)") << std::endl;

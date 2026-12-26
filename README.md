@@ -50,6 +50,7 @@ minutes the first-start build took, battle frame rate, sound clean or not.
 ## Known issues
 - Lossless Scaling mode (off by default) can hitch at the start of special moves in battle; the cause is not yet fixed.
 - The title menu may twitch for one picture when it first appears.
+- At 21:9, armies near the screen edges can show their flag and dust but no soldiers.
 - Flag banners and the intro stills are not in the HD texture set.
 - A slow opening movie was seen once while the PC was busy with another heavy program.
 - The PCSX2 sound chip option is silent in this game; the default sound is used.

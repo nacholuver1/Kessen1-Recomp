@@ -448,7 +448,7 @@ namespace kessen2
             {
             case kStart: return "Begin the campaign with these settings.";
             case kAspect: return "Auto matches the screen. Wider than 4:3 widens the battlefield (Hor+).";
-            case kWide2d: return "Wider than 4:3: menus and portraits keep their shape instead of stretching; the battle HUD sits in the corners.";
+            case kWide2d: return "Wider than 4:3: menus and portraits keep their shape instead of stretching; the battle HUD sits at the screen edges.";
             case kDisplay: return "Borderless fills the screen as a window; Fullscreen takes the display. Alt+Enter switches in game.";
             case kResolution:
                 return s.display == DisplayMode::Fullscreen ? "The display mode Fullscreen switches to."

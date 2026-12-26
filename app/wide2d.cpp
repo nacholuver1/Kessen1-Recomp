@@ -13,22 +13,22 @@ namespace kessen2::wide2d
 {
     namespace
     {
-        // The game draws 640x448. The HUD rectangles below were read from GS logs of real battles.
+        // The game draws 640x448.
         constexpr float kWidth = 640.0f;
-        constexpr float kTall = 440.0f;       // a draw this high is a background tile
-        constexpr size_t kMaxClustered = 1024; // a 2D packet holds about 200 draws
-        constexpr float kMapMargin = 16.0f;    // a unit dot or the camera cone on the map's edge sticks out
+        constexpr float kTall = 440.0f; // a draw this high is a background tile
+        constexpr uint32_t kHudHold = 4; // VBlanks the battle HUD counts as up after its last portrait (it draws at 30)
 
         std::atomic<bool> g_enabled{false};
         std::atomic<float> g_scale{1.0f};
         std::atomic<uint32_t> g_vsync{0};
-        constexpr uint32_t kHudLifetime = 8; // VBlanks the battle is taken to go on after its unit banner
         // What the GS keeps between packets, as far as the placement needs it. Under g_mutex: packets come from
         // the game thread and the VU1 worker.
         struct State
         {
             uint32_t prim = 0;
             uint64_t tex0[2] = {0, 0};
+            uint32_t hudSeen = 0; // VBlank of the last battle portrait, when hudUp
+            bool hudUp = false;
             // XYOFFSET per context in 1/16 pixel: (2048 - 320, 2048 - 224) until the game writes another.
             uint32_t offset[2] = {27648u | (29184u << 16), 27648u | (29184u << 16)};
             uint64_t frameBases[8] = {}; // one bit per FBP seen: textures there are screen effects
@@ -40,10 +40,6 @@ namespace kessen2::wide2d
             // Per path: bytes of a tag's data still to come. A tag can run on into the next packet (a PATH2 upload
             // over two VIF1 DIRECTs), and those bytes are not GIF tags.
             uint64_t pending[4] = {0, 0, 0, 0};
-            bool hudSeen = false;    // the battle's unit banner has been drawn
-            uint32_t hudVsync = 0;   // when
-            // The right and top limits of the minimap's draws, from the last panel drawn.
-            float mapRight = 140.0f, mapTop = 290.0f;
         };
         std::mutex g_mutex;
         State g_state;
@@ -68,7 +64,6 @@ namespace kessen2::wide2d
             std::vector<uint8_t> out;
             std::vector<Vertex> vertices;
             std::vector<Draw> draws; // the draws to narrow
-            std::vector<int> parent;
             std::vector<uint32_t> scissors; // byte positions of PATH2 clip rectangles narrower than the screen
         };
 
@@ -218,11 +213,65 @@ namespace kessen2::wide2d
             }
         }
 
-        int root(std::vector<int> &parent, int i)
+        // Cuts lines (a pair, or a strip) where the PS2's screen cut them: a vertex past an edge goes to where the line
+        // from the nearest vertex on the screen crosses it. Clamping x alone would tilt the line.
+        void cutLines(uint8_t *out, Scratch &s, const Draw &d)
         {
-            while (parent[i] != i)
-                i = parent[i] = parent[parent[i]];
-            return i;
+            const std::vector<Vertex> was(s.vertices.begin() + d.first, s.vertices.begin() + d.first + d.count);
+            const auto inside = [](const Vertex &v) { return v.x >= 0.0f && v.x <= kWidth; };
+            const int n = static_cast<int>(d.count);
+            for (int i = 0; i < n; ++i)
+            {
+                const Vertex &v = was[i];
+                if (inside(v))
+                    continue;
+                float x = std::clamp(v.x, 0.0f, kWidth), y = v.y;
+                for (int away = 1; away < n; ++away)
+                {
+                    int j = -1, step = 0;
+                    if (i - away >= 0 && inside(was[i - away]))
+                        j = i - away, step = 1;
+                    else if (i + away < n && inside(was[i + away]))
+                        j = i + away, step = -1;
+                    if (j < 0)
+                        continue;
+                    const Vertex &a = was[j], &b = was[j + step]; // b: the first vertex past the edge on this side
+                    x = std::clamp(b.x, 0.0f, kWidth);
+                    y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                    break;
+                }
+                writeXY(out, s.vertices[d.first + i], x, y);
+                s.vertices[d.first + i].x = x;
+                s.vertices[d.first + i].y = y;
+            }
+        }
+
+        // Kessen I's battle HUD draws at fixed places (read from a capture of a battle). Its general portraits, two
+        // columns of 32x32 pictures down the right side, are on screen whenever it is: they are the sign it is up.
+        bool isBattlePortrait(const Draw &d)
+        {
+            return (d.prim & 7u) == 6u && d.count == 2u && (d.x0 == 537.0f || d.x0 == 575.0f) && d.x1 - d.x0 == 32.0f &&
+                   d.y1 - d.y0 == 32.0f && d.y0 >= 92.0f && std::fmod(d.y0 - 92.0f, 43.0f) == 0.0f;
+        }
+
+        // Where a 2D draw is narrowed to: 0 keeps it at the screen's left edge, 640 at the right, 320 in the middle.
+        // Only the battle HUD's own pieces leave the middle, and only a draw wholly inside one of their places.
+        float anchorFor(bool hud, const Draw &d)
+        {
+            const auto in = [&](float x0, float x1, float y0, float y1) {
+                return d.x0 >= x0 && d.x1 <= x1 && d.y0 >= y0 && d.y1 <= y1;
+            };
+            // Message boxes open over these places. Their frames are 64 wide tiles and their letters 28x28 quads, which
+            // no banner piece is; the small map has its ground picture and otherwise only tiny marks.
+            const float w = d.x1 - d.x0, h = d.y1 - d.y0;
+            const bool message = w == 64.0f || (w == 28.0f && h == 28.0f);
+            const bool map = in(40, 216, 125, 206) &&
+                             ((d.x0 == 41.0f && d.x1 == 214.0f && d.y0 == 136.0f && d.y1 == 204.0f) || (w <= 11.0f && h <= 16.0f));
+            if (hud && (map || (!message && in(32, 282, 24, 80)))) // the small map, our army's banner
+                return 0.0f;
+            if (hud && ((!message && in(358, 608, 24, 80)) || in(528, 624, 88, 432))) // enemy banner, portraits, gauges
+                return kWidth;
+            return kWidth / 2.0f;
         }
 
         // A unit marker: the diamond the battle draws over a soldier (seen when aiming a special attack), an
@@ -295,88 +344,6 @@ namespace kessen2::wide2d
             }
         }
 
-        // Flat art drawn texel for pixel, such as a place name on a map screen. Past the screen's edge it must be cut
-        // and moved with the map. The enlarged smoke of the screen effects is not: it fills the side bars. Its sheet
-        // is 256x128 and some of its sprites start at 1:1, so that size is left out.
-        bool isFlatArt(const uint8_t *data, const Scratch &s, const Draw &d)
-        {
-            if ((d.prim & 7u) != 6u || !((d.prim >> 4) & 1u) || !((d.prim >> 8) & 1u))
-                return false;
-            const Vertex &a = s.vertices[d.first], &b = s.vertices[d.first + 1];
-            const uint32_t tw = (a.tex >> 26) & 15u, th = (a.tex >> 30) & 15u;
-            if (!a.uvAt || !b.uvAt || (tw == 8u && th == 7u))
-                return false;
-            const uint64_t ta = read64(data + a.uvAt), tb = read64(data + b.uvAt);
-            const auto texels = [](uint64_t p, uint64_t q, int shift) {
-                return std::abs(static_cast<int>((p >> shift) & 0x3FFFu) - static_cast<int>((q >> shift) & 0x3FFFu)) / 16.0f;
-            };
-            const auto oneToOne = [](float drawn, float held) { return drawn >= held * 0.85f && drawn <= held * 1.15f; };
-            return oneToOne(d.x1 - d.x0, texels(ta, tb, 0)) && oneToOne(d.y1 - d.y0, texels(ta, tb, 16));
-        }
-
-        // A small textured mark of the map screens: an upright 12x12 strip of four different corners.
-        bool isSmallMark(const Scratch &s, const Draw &d)
-        {
-            if ((d.prim & 7u) != 4u || !((d.prim >> 4) & 1u) || d.count != 4u || d.x1 - d.x0 > 16.0f || d.y1 - d.y0 > 16.0f)
-                return false;
-            uint32_t corners = 0;
-            for (uint32_t k = d.first; k < d.first + d.count; ++k)
-            {
-                const Vertex &v = s.vertices[k];
-                if ((v.x != d.x0 && v.x != d.x1) || (v.y != d.y0 && v.y != d.y1))
-                    return false;
-                corners |= 1u << ((v.x == d.x1 ? 1 : 0) + (v.y == d.y1 ? 2 : 0));
-                const uint32_t at = ((d.prim >> 8) & 1u) ? v.uvAt : v.stAt; // each corner has its own, or cutting one moves another
-                if (!at)
-                    return false;
-                for (uint32_t m = d.first; m < k; ++m)
-                    if (at == (((d.prim >> 8) & 1u) ? s.vertices[m].uvAt : s.vertices[m].stAt))
-                        return false;
-            }
-            return corners == 15u;
-        }
-
-        // The battle's unit banner with the strength bar (top left; the tutorial label may touch it). No map or
-        // menu screen has anything of this shape: it is what says "this is a battle".
-        bool isUnitBanner(float x0, float x1, float y0, float y1)
-        {
-            return x0 >= 16.0f && x0 <= 36.0f && y0 >= 8.0f && y0 <= 24.0f && x1 >= 300.0f && x1 <= 430.0f &&
-                   y1 >= 70.0f && y1 <= 150.0f;
-        }
-
-        // The minimap's panel. Its bottom left corner is fixed; its width and height follow the battlefield's shape:
-        // 112x88, 116x116 and 131x131 have been seen. It stays when a battle menu hides the banner.
-        bool isMinimapPanel(float x0, float x1, float y0, float y1)
-        {
-            return x0 >= 12.0f && x0 <= 18.0f && x1 >= 105.0f && x1 <= 210.0f && y0 >= 220.0f && y0 <= 360.0f &&
-                   y1 >= 428.0f && y1 <= 440.0f;
-        }
-
-        bool inBattle()
-        {
-            return g_state.hudSeen && g_vsync.load(std::memory_order_relaxed) - g_state.hudVsync <= kHudLifetime;
-        }
-
-        // Where a group of touching draws is narrowed to: the left edge, the right edge or the centre. Only the
-        // battle HUD goes to the edges: elsewhere a label near a corner belongs to the map or menu under it.
-        // `battle` is read once per packet: draws of one group must not split because a VBlank ticked between them.
-        float anchorFor(bool battle, float x0, float x1, float y0, float y1)
-        {
-            if (!battle)
-                return kWidth / 2.0f;
-            // The minimap (bottom left). Its panel, ground and unit dots arrive in separate small packets: they go by the
-            // size of the panel last drawn.
-            if (x0 >= -1.0f && x1 <= g_state.mapRight && y0 >= g_state.mapTop && y1 <= 448.0f) // to the screen's edges
-                return 0.0f;
-            // The unit banner and the tutorial label under it (top left).
-            if (x0 < 48.0f && x1 <= 420.0f && y1 <= 150.0f)
-                return 0.0f;
-            // The button bar (bottom right).
-            if (x1 > 576.0f && x0 >= 160.0f && y0 >= 380.0f)
-                return kWidth;
-            return kWidth / 2.0f;
-        }
-
         // Collect the REGLIST draws of one packet, noting state writes on the way.
         void parse(int path, const uint8_t *data, uint32_t size, Scratch &s)
         {
@@ -409,7 +376,7 @@ namespace kessen2::wide2d
                                 prim = a & 0x7FFu;
                             else if (reg == 6u || reg == 7u)
                                 tex0[reg - 6u] = a;
-                            else if ((reg == 0x40u || reg == 0x41u) && path == 2) // SCISSOR_1 / _2
+                            else if (reg == 0x41u && path == 2) // SCISSOR_2: the flat 2D's own clip rectangle
                             {
                                 if ((a & 0x7FFu) > 0u || ((a >> 16) & 0x7FFu) + 1u < static_cast<uint32_t>(kWidth))
                                     s.scissors.push_back(i);
@@ -505,6 +472,8 @@ namespace kessen2::wide2d
                          g_diagDraws[2].load(), g_diagDraws[3].load(), g_diagNarrowed[1].load(), g_diagNarrowed[2].load(),
                          g_diagNarrowed[3].load(), g_diagTiles.load());
     }
+
+    float shownScale() { return g_scale.load(); }
 
     void setShownAspect(float aspect)
     {
@@ -622,47 +591,16 @@ namespace kessen2::wide2d
 
         s.out.assign(data, data + sizeBytes);
         uint8_t *out = s.out.data();
-        // Sort the draws: unit markers (narrowed in place), left alone, background tiles (centred), the rest (grouped).
-        size_t kept = 0;
-        std::vector<Draw> tiles, arrows, cut;
-        for (Draw d : s.draws)
-        {
-            if (isUnitMarker(s, d))
+        for (const Draw &d : s.draws)
+            if (isBattlePortrait(d))
             {
-                const float centre = (d.x0 + d.x1) / 2.0f;
-                for (uint32_t k = d.first; k < d.first + d.count; ++k)
-                    writeX(out, s.vertices[k], centre + (s.vertices[k].x - centre) * scale);
-                continue;
+                g_state.hudUp = true;
+                g_state.hudSeen = g_vsync.load(std::memory_order_relaxed);
             }
-            const bool screenWide = d.x0 <= 1.0f && d.x1 >= kWidth - 1.0f;
-            const bool fade = screenWide && d.count <= 4u && d.y0 <= 1.0f && d.y1 >= 447.0f;
-            if (isMapArrow(d) && !fade)
-            {
-                arrows.push_back(d); // placed below, once this packet's HUD says whether it is a battle
-                continue;
-            }
-            if (screenWide)
-                continue; // clears, fades, movie frames
-            const bool tall = d.y1 - d.y0 >= kTall;
-            if (!tall && (d.x0 < 0.0f || d.x1 > kWidth) && (isFlatArt(data, s, d) || isSmallMark(s, d)))
-            {
-                cut.push_back(d); // placed below, like the arrows
-                continue;
-            }
-            if (d.x0 < -1.0f || d.x1 > kWidth + 1.0f)
-            {
-                if (!tall || (d.prim & 7u) != 6u || !clampSprite(out, s, d))
-                    continue; // zooming effects that start off screen
-            }
-            if (tall)
-                tiles.push_back(d);
-            else
-                s.draws[kept++] = d;
-        }
-        s.draws.resize(kept);
-
-        const auto narrow = [&](const Draw &d, float anchor) {
+        const bool hud = g_state.hudUp && g_vsync.load(std::memory_order_relaxed) - g_state.hudSeen <= kHudHold;
+        const auto narrow = [&](const Draw &d) {
             const bool exact = isRibbon(d);
+            const float anchor = anchorFor(hud, d);
             const auto place = [&](float x) {
                 const float to = anchor + (x - anchor) * scale;
                 return exact ? to : std::round(to);
@@ -682,74 +620,56 @@ namespace kessen2::wide2d
                 writeX(out, v, x);
             }
         };
-        for (const Draw &d : tiles)
-            narrow(d, kWidth / 2.0f);
-
-        const int n = static_cast<int>(s.draws.size());
-        s.parent.resize(n);
-        for (int i = 0; i < n; ++i)
-            s.parent[i] = i;
-        if (s.draws.size() <= kMaxClustered)
-            for (int i = 0; i < n; ++i)
-                for (int j = i + 1; j < n; ++j)
-                {
-                    const Draw &a = s.draws[i], &b = s.draws[j];
-                    if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1)
-                        s.parent[root(s.parent, j)] = root(s.parent, i);
-                }
-        std::vector<Draw> boxes(s.draws);
-        for (int i = 0; i < n; ++i)
+        for (Draw d : s.draws)
         {
-            Draw &g = boxes[root(s.parent, i)];
-            g.x0 = std::min(g.x0, s.draws[i].x0);
-            g.x1 = std::max(g.x1, s.draws[i].x1);
-            g.y0 = std::min(g.y0, s.draws[i].y0);
-            g.y1 = std::max(g.y1, s.draws[i].y1);
-        }
-        // First, so the banner's own packet is already placed as a battle's.
-        for (int i = 0; i < n; ++i)
-        {
-            const Draw &g = boxes[root(s.parent, i)];
-            const bool panel = isMinimapPanel(g.x0, g.x1, g.y0, g.y1);
-            if (panel)
+            if (isUnitMarker(s, d)) // follows a 3D troop: only its shape is narrowed, around its own centre
             {
-                g_state.mapRight = std::max(140.0f, g.x1 + kMapMargin);
-                g_state.mapTop = std::min(290.0f, g.y0 - kMapMargin);
+                const float centre = (d.x0 + d.x1) / 2.0f;
+                for (uint32_t k = d.first; k < d.first + d.count; ++k)
+                    writeX(out, s.vertices[k], centre + (s.vertices[k].x - centre) * scale);
+                continue;
             }
-            if (panel || isUnitBanner(g.x0, g.x1, g.y0, g.y1))
+            // The flat 2D is drawn with the GS's second context. The first holds the 3D picture's own sprites (smoke,
+            // fire, debris), which the projection has already placed: narrowing those squeezed them into the middle.
+            if (((d.prim >> 9) & 1u) == 0u)
+                continue;
+            const bool screenWide = d.x0 <= 1.0f && d.x1 >= kWidth - 1.0f;
+            const bool fade = screenWide && d.count <= 4u && d.y0 <= 1.0f && d.y1 >= 447.0f;
+            if (isMapArrow(d) && !fade)
             {
-                g_state.hudSeen = true;
-                g_state.hudVsync = g_vsync.load(std::memory_order_relaxed);
-            }
-        }
-        const bool battle = inBattle();
-        for (int i = 0; i < n; ++i)
-        {
-            const Draw &g = boxes[root(s.parent, i)];
-            narrow(s.draws[i], s.draws.size() <= kMaxClustered ? anchorFor(battle, g.x0, g.x1, g.y0, g.y1) : kWidth / 2.0f);
-        }
-        if (!battle) // in a battle they are left alone, like any other draw that starts off screen
-            for (const Draw &d : arrows)
                 placeArrow(out, s, d, scale);
-        if (!battle)
-            for (Draw &d : cut)
+                continue;
+            }
+            if (screenWide)
+                continue; // clears, fades, movie frames
+            if (d.x0 < 0.0f || d.x1 > kWidth)
             {
-                if ((d.prim & 7u) == 6u)
+                if (d.x1 <= 0.0f || d.x0 >= kWidth)
+                    continue; // wholly past the edge: unseen as it is, and narrowing would pull it into view
+                // Partly past the edge: cut it where the PS2's screen did, then narrow it with the rest.
+                const uint32_t type = d.prim & 7u;
+                if (type == 6u)
                 {
                     if (!clampSprite(out, s, d))
                         continue;
                 }
+                else if (d.y1 - d.y0 >= kTall)
+                    continue; // zooming effects that start off screen
+                else if (type == 1u || type == 2u)
+                    cutLines(out, s, d);
+                else if (type == 4u && d.count == 4u)
+                    cutStrip(data, out, s, d); // rectangles, and the map's diamond marks (their cut edge stays pointed)
                 else
-                    cutStrip(data, out, s, d);
-                narrow(d, kWidth / 2.0f);
+                    continue; // no other shape of the 2D has been seen past an edge
             }
+            narrow(d);
+        }
         // A clip rectangle (a panel filled by a screen-wide draw inside it) moves like the draws it holds.
         for (uint32_t at : s.scissors)
         {
             const uint64_t v = read64(data + at);
             const float x0 = static_cast<float>(v & 0x7FFu), x1 = static_cast<float>((v >> 16) & 0x7FFu) + 1.0f;
-            const float y0 = static_cast<float>((v >> 32) & 0x7FFu), y1 = static_cast<float>((v >> 48) & 0x7FFu) + 1.0f;
-            const float anchor = anchorFor(battle, x0, x1, y0, y1);
+            const float anchor = kWidth / 2.0f;
             const long n0 = std::clamp(static_cast<long>(std::floor(anchor + (x0 - anchor) * scale)), 0l, 0x7FFl);
             const long n1 = std::clamp(static_cast<long>(std::ceil(anchor + (x1 - anchor) * scale)) - 1, n0, 0x7FFl);
             write64(out + at, (v & ~0x07FF07FFull) | static_cast<uint64_t>(n0) | (static_cast<uint64_t>(n1) << 16));

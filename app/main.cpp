@@ -183,7 +183,7 @@ namespace
         }
         kessen2::playerConfigure(kessen2::effectiveAspect(s));
         kessen2::setAspect(kessen2::effectiveAspect(s)); // widescreen projection scale (K1 hook 0x20C7C8)
-        kessen2::wide2d::setEnabled(s.wide2d && !std::getenv("K1_W2D_OFF")); // test switch K1_W2D_OFF=1 (stripe bisect). 2D narrowing (K2 code; battle-HUD corners are K2 rectangles, experimental in K1)
+        kessen2::wide2d::setEnabled(s.wide2d && !std::getenv("K1_W2D_OFF")); // test switch K1_W2D_OFF=1 (stripe bisect). 2D narrowing (from K2; toward the centre; the battle HUD to the edges)
         // Button Icons: an explicit choice is known before the first frame (auto needs the pad: player.cpp sets it each frame).
         kessen2::setGsButtonIcons(s.buttonIcons == "playstation" ? 1 : s.buttonIcons == "xbox" ? 2 : 0);
         kessen2::setGsBattleHud(kessen2::battleHudMode(s)); // sharp words and digits: the same HUD sheet and hook as the icons
