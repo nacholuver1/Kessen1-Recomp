@@ -29,7 +29,7 @@
 
 Tested on: AMD Ryzen 7 5700X, NVIDIA GeForce RTX 4070 SUPER, 32 GB RAM, Windows 11.
 
-SHA256 of the zip: `a966e53248452de486e6ef1fd277813251246950fc83119d37fdf7371d4df5fe`
-VirusTotal: `kessen1.exe` `6310128f61b957b8247e374a6b937d8b16df1e1efc679aa4d06d484bba80eed9`: 0 of 70 (2026-12-26)
+SHA256 of the zip: `ac9faaeecba60f1bca9e4f1a222c18ca2ef6e42999d782c5cc1bab54fc5a80b2`
+VirusTotal: `kessen1.exe` `d93f1c919efa7e0ac2b9572444ff962ba3ffe0b2dcd3d9cac77ddd7e004c23f0`: 0 of 70 (2026-12-26)
 
 Reviewed by Codex; written with the help of Claude (AI assistance).

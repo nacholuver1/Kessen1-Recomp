@@ -254,6 +254,10 @@ namespace kessen2::wide2d
                    d.y1 - d.y0 == 32.0f && d.y0 >= 92.0f && std::fmod(d.y0 - 92.0f, 43.0f) == 0.0f;
         }
 
+        // A blended untextured strip: the march arrows on the map screens. It is placed to the GS's 1/16 pixel,
+        // not to whole pixels: rounding made its edges stair-stepped and left a gap behind the head.
+        bool isRibbon(const Draw &d) { return (d.prim & 7u) == 4u && !((d.prim >> 4) & 1u) && ((d.prim >> 6) & 1u); }
+
         // Where a 2D draw is narrowed to: 0 keeps it at the screen's left edge, 640 at the right, 320 in the middle.
         // Only the battle HUD's own pieces leave the middle, and only a draw wholly inside one of their places.
         float anchorFor(bool hud, const Draw &d)
@@ -262,11 +266,18 @@ namespace kessen2::wide2d
                 return d.x0 >= x0 && d.x1 <= x1 && d.y0 >= y0 && d.y1 <= y1;
             };
             // Message boxes open over these places. Their frames are 64 wide tiles and their letters 28x28 quads, which
-            // no banner piece is; the small map has its ground picture and otherwise only tiny marks.
+            // no banner piece is. The small map turns with the camera, so it is known by its shapes, not by fixed places:
+            // one blended untextured ground quad, small untextured strips (walls), small textured strips (unit marks),
+            // and the flag sprites (3x10 pole, 10x15 cloth) that stand above them. Seen: x 14..237, y 111..220.
             const float w = d.x1 - d.x0, h = d.y1 - d.y0;
             const bool message = w == 64.0f || (w == 28.0f && h == 28.0f);
-            const bool map = in(40, 216, 125, 206) &&
-                             ((d.x0 == 41.0f && d.x1 == 214.0f && d.y0 == 136.0f && d.y1 == 204.0f) || (w <= 11.0f && h <= 16.0f));
+            const bool ground = isRibbon(d) && d.count == 4u && w >= 100.0f && h >= 40.0f && h <= 140.0f;
+            const uint32_t type = d.prim & 7u;
+            const bool textured = (d.prim >> 4) & 1u;
+            const bool wall = type == 4u && !textured && w <= 10.0f && h <= 6.0f;                      // seen: 8x4
+            const bool unit = type == 4u && textured && w <= 16.0f && h <= 7.0f;                       // seen: 14x5
+            const bool flag = type == 6u && textured && ((w == 3.0f && h == 10.0f) || (w == 10.0f && h == 15.0f));
+            const bool map = in(0, 264, 84, 240) && (ground || wall || unit || flag); // 80 is the banners' foot
             if (hud && (map || (!message && in(32, 282, 24, 80)))) // the small map, our army's banner
                 return 0.0f;
             if (hud && ((!message && in(358, 608, 24, 80)) || in(528, 624, 88, 432))) // enemy banner, portraits, gauges
@@ -298,10 +309,6 @@ namespace kessen2::wide2d
             }
             return sides == 15u;
         }
-
-        // A blended untextured strip: the march arrows on the map screens. It is placed to the GS's 1/16 pixel,
-        // not to whole pixels: rounding made its edges stair-stepped and left a gap behind the head.
-        bool isRibbon(const Draw &d) { return (d.prim & 7u) == 4u && !((d.prim >> 4) & 1u) && ((d.prim >> 6) & 1u); }
 
         // One that enters from past the screen's edge: it must move with the map under it and end at the map's edge.
         bool isMapArrow(const Draw &d) { return isRibbon(d) && (d.x0 < 0.0f || d.x1 > kWidth); }
