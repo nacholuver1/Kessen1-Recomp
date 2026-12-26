@@ -579,6 +579,28 @@ namespace
         }
     }
 
+    // Soldiers have a third 4:3 cull of their own: FUN_00277130 builds its matrix from the X scale at 0x4AFD48 before
+    // each draw list (a half-width of 340 against the picture's 320), and FUN_002771D8 then drops every soldier group
+    // outside it, so armies beside the old view showed flag and dust only. Only FUN_00277130 reads that constant, so it
+    // is written (absolute, never multiplied in place) on the way in.
+    constexpr uint32_t kSoldierCullBuilder = 0x00277130u;
+    constexpr uint32_t kSoldierCullScaleGlobal = 0x004AFD48u;
+    constexpr float kSoldierCullScale = 4.487947444431484e-05f;
+    PS2Runtime::RecompiledFunction g_soldierCullOriginal = nullptr;
+
+    void soldierCullBuilder(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kSoldierCullBuilder) // an entry, not a resume after a yield
+        {
+            const float v = kSoldierCullScale * g_xScale.load(std::memory_order_relaxed);
+            writeF(rdram, kSoldierCullScaleGlobal, v);
+            static float logged = 0.0f; // game thread only; one line per value
+            if (logged != v)
+                std::cout << "[kessen1] widescreen: soldier cull X scale -> " << (logged = v) << std::endl;
+        }
+        g_soldierCullOriginal(rdram, ctx, runtime);
+    }
+
     // The game has a second camera, for cutscenes and clash views: one object with its own view and projection, which
     // the map's two hooks above never touch, so those scenes were stretched across a wide picture. Its projection is
     // rebuilt by the game (FUN_0036B908) and read by the three functions below, so each reader scales the X column first.
@@ -694,6 +716,9 @@ namespace
         g_cullOriginal = runtime.hasFunction(kCullBuilder) ? runtime.lookupFunction(kCullBuilder) : nullptr;
         const bool wc = g_cullOriginal && runtime.replaceFunction(kCullBuilder, cullBuilder);
         std::cout << "[kessen1] widescreen terrain-cull hook 0x288A00: " << (wc ? "installed" : "FAILED") << std::endl;
+        g_soldierCullOriginal = runtime.hasFunction(kSoldierCullBuilder) ? runtime.lookupFunction(kSoldierCullBuilder) : nullptr;
+        const bool wu = g_soldierCullOriginal && runtime.replaceFunction(kSoldierCullBuilder, soldierCullBuilder);
+        std::cout << "[kessen1] widescreen soldier-cull hook 0x277130: " << (wu ? "installed" : "FAILED") << std::endl;
         g_projectionOriginal = runtime.hasFunction(kProjectionThunk) ? runtime.lookupFunction(kProjectionThunk) : nullptr;
         const bool ws = g_projectionOriginal && runtime.replaceFunction(kProjectionThunk, projectionBuilder);
         std::cout << "[kessen1] widescreen projection hook 0x20C7C8: " << (ws ? "installed" : "FAILED") << std::endl;
