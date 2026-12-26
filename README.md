@@ -11,7 +11,7 @@ recompiling the game's executable with [PS2Recomp](https://github.com/ran-j/PS2R
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status: released (1.1.1).** Download the Windows zip from the [Releases](https://github.com/nacholuver1/Kessen1-Recomp/releases) page.
+> **Status: released.** Download the Windows zip from the [Releases](https://github.com/nacholuver1/Kessen1-Recomp/releases) page.
 > You need your own US disc image; the first start builds the game code on your PC (about 5 minutes). Known issues are in the release notes.
 
 ## Features
