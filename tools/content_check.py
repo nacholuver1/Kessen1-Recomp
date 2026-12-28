@@ -11,6 +11,7 @@ Exit 0 = clean, 1 = blocked, 2 = usage or git error. Fails closed: what cannot b
 Adapted from Kessen II tools/content-check.sh. It recognises known shapes; it cannot prove a file is clean.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,9 @@ import subprocess
 import sys
 
 MAX_BYTES = 5 * 1024 * 1024
+
+# Our own pictures, allowed in git only at this exact path with these exact bytes (user-approved 2026-12-28).
+OWN_PICTURES = {"docs/banner.png": "07fede554d1dfc4360ce7e7667af78ed9ab5e378f8cc184bc7d2caced934312f"}
 
 GAME_EXT = set(("iso bin cue img mdf chd cso nrg elf irx erx bns cns ans pss m2v mp4 mcd mc2 ps2 psu vag adx tm2 "
                 "kzm kzs sdf dat ico sys hd bd sq raw gs wav ogg mp3 png jpg jpeg bmp dds gif webp").split())
@@ -86,6 +90,8 @@ MAGIC = [(0, b"\x7fELF", "ELF executable"), (0x8001, b"CD001", "ISO 9660 disc im
 
 def check(name, data, folder_mode, allow):
     """The reason to block this file, or None."""
+    if not folder_mode and name in OWN_PICTURES and hashlib.sha256(data).hexdigest() == OWN_PICTURES[name]:
+        return None
     path = name.replace("\\", "/").lower()
     base = path.rsplit("/", 1)[-1]
     ext = base.rsplit(".", 1)[-1] if "." in base else ""
