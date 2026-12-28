@@ -1,5 +1,7 @@
 # Kessen PC
 
+<a href="https://github.com/nacholuver1/Kessen1-Recomp/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/nacholuver1/Kessen1-Recomp/total?style=flat-square&label=downloads"></a> <a href="https://github.com/nacholuver1/Kessen1-Recomp/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/nacholuver1/Kessen1-Recomp?style=flat-square&label=release"></a> <img alt="Windows x64" src="https://img.shields.io/badge/Windows_x64-0078D6?style=flat-square"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square"></a>
+
 <a href="https://recomplauncher.com/game/kessen1-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a> <a href="https://quiverlauncher.com/apps/kessen-kessen-pc"><img alt="Available on Quiver Launcher" src="https://quiverlauncher.com/badges/available-on-quiver.png" height="48"></a> <a href="https://recompendium.com/en/recomp/kessen/"><img alt="Recompendium status" src="https://recompendium.com/insignias/recomp/kessen.svg"></a>
 
 A native Windows port of **Kessen** (Koei, PlayStation 2, 2001, US release SLUS-20098), made by statically
