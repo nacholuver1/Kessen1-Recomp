@@ -495,3 +495,22 @@ B7jj 2026-12-26 soldier fix result (2 replays, work\issue2\sold_before1 / sold_a
 B7jk 2026-12-26 user tests of the 1.1.2 test copy: ground after cutscenes no longer striped; jumping general cards fixed; soldiers show at the edges. New fault: small map torn when the camera turns (16:9). Cause: rule matched only the unturned map. Fixed by shape (app/wide2d.cpp); 47 captures: only map pieces change; Fable found the 8x8 box corner regression in the first version, fixed; Codex round 2 no issues. Not yet seen in game: full camera sweep, message box over the map.
 B7jl 2026-12-26 user played a full 92 min session of exe d93f1c91 (16:9): small map stays together, no bugs noticed. Log: 0 error lines, 59.98 vsync/s average, budget_stops 0, jit resets 0, scene-held-back line 3 times, longest DMA chain 47344 tags. Commit on the user's word.
 B7jm 2026-12-26 final 1.1.2 zip (release112c, sha256 ac9faaee...): release_checks ALL PASSED (449 files); clean-folder first start work\cf-112c (user: "Run the test"): code built 175 s, byte-identical to the developer build, ran 67 s at 59.9 vsync/s, hooks installed, 0 error lines, ini written, exit 0. Screen grab black with "0 FPS", as in the earlier first starts.
+
+## Invocation stack leak (player report 245604, 2026-12-30)
+Crash "EE invocation stack space exhausted": `invocationStackTop()` never reused stacks of deleted threads (24 slots in
+K1; two threads per movie). Fix: Kessen II fork 1b1f84a (scan for users before reuse) plus retiring a thread's stacks
+when its record is erased (closes the reused-id gap). Reviews: Codex and Opus, `work\report245604`.
+PASS criteria (before any test build), host test `tools\build_test_ee_stacks.bat`, 300 rounds per recycle case:
+(1) current scheduler: the 4 recycle cases fail; record the other cases as the baseline;
+(2) 1b1f84a alone: the inherited-stack case still fails;
+(3) combined: the 4 recycle cases pass and no other case changes from the baseline.
+RESULT 2026-12-30: current scheduler 20/24 (the 4 recycle cases fail); 1b1f84a alone 23/24 (inherited stack fails);
+combined 24/24. PASS as written. Codex round 1: two test weaknesses, fixed (25th case: parent deleted by another
+thread; separate queued-handler counter with sp check); simplification rejected (`!contains` covers reset()). Final:
+25/25, original 20/25, no retire in deleteThread 24/25. Codex round 2: no issues. Exe rebuilt 09:57 (previous one in
+`work\stacks\orig`). Patch: `patches\b17-invocation-stack-reuse.patch` (the full-set patch is not re-saved yet).
+Not run in game; not committed or released.
+SMOKE RUN criteria (before the run; user: 'Run it'): work\stacks_run1, script s30, 180 s, one launch. PASS: exit 0; no 'Error during program execution'; guest vblanks median >= 59.5; shots show the menus and the battle map; cards unchanged after restore. It does not reach 12 movies.
+SMOKE RUN result 2026-12-30: ran 3 min, no error lines, menus to battle map in the shots, 5 video opens (10 threads), cards unchanged, closed normally by the script (exit code not captured). Speed bar NOT met as written: [perf] guest_vps median 59.3 (bar 59.5), 60.0 in the steady battle part, dips while loading; the earlier s30 run (cf3_s30, 300 s, normal priority) had 60.0, so not comparable and no A/B was run.
+SMALL-RACK criteria (before the runs; user: 'Run both tests'): temporary cap K1_STACK_SLOTS=8 on reservations, script s30, 180 s, two launches. A (original EeScheduler.cpp) must stop with 'EE invocation stack space exhausted', else the test proves nothing. B (fixed) must have no error line, reach the battle map, reserve at most 8. Cards unchanged. Speed not judged. The cap is removed afterwards.
+SMALL-RACK result 2026-12-30: PASS. A (original): 'EE invocation stack space exhausted' at reservation 8 of 8, 4th video, 112.6 s (slow start, first frame at 35 s, cause not known). B (fixed): 3 reservations, 5 videos, 180 s, no error, battle map; cards unchanged in both. Cap removed, exe rebuilt 10:12, host tests 25/25.
